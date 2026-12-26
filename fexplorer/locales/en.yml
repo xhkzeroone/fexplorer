@@ -11,6 +11,8 @@ menu:
   help: _Help
   language: Language
 act:
+  restore: Restore
+  empty_trash: Empty Trash
   pin: Pin to Quick access
   unpin: Unpin from Quick access
   open_with: Open with
@@ -84,6 +86,7 @@ place:
   drive_info: "%{free} free of %{total}  ·  %{fs}  ·  %{dev}"
   search_in: "Search %{name}"
 status:
+  restored: "Restored %{n} items"
   items: "%{n} items"
   selected: "%{n} items selected"
   working: Working…

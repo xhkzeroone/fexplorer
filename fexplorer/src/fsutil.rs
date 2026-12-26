@@ -289,7 +289,102 @@ pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 pub fn remove_permanently(p: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(p)?.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }
+    if fs::symlink_metadata(p)?.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }?;
+    // Mục trong thùng rác: xoá luôn file .trashinfo đi kèm
+    if let Some(info) = trash_info_path(p) {
+        let _ = fs::remove_file(info);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Thùng rác freedesktop: ~/.local/share/Trash/{files,info}
+
+/// Đường dẫn nằm trong thùng rác (kể cả chính thư mục thùng rác)
+pub fn in_trash(p: &Path) -> bool {
+    p.starts_with(trash_dir())
+}
+
+/// Mục ở cấp đầu của thùng rác (khôi phục được)
+pub fn is_trash_item(p: &Path) -> bool {
+    p.parent() == Some(trash_dir().as_path())
+}
+
+fn trash_info_path(p: &Path) -> Option<PathBuf> {
+    if !is_trash_item(p) {
+        return None;
+    }
+    let mut name = p.file_name()?.to_os_string();
+    name.push(".trashinfo");
+    Some(trash_dir().parent()?.join("info").join(name))
+}
+
+fn percent_decode(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Vị trí gốc và thời điểm xoá của một mục trong thùng rác.
+pub fn trash_origin(p: &Path) -> Option<(PathBuf, String)> {
+    use std::os::unix::ffi::OsStringExt;
+    let text = fs::read_to_string(trash_info_path(p)?).ok()?;
+    let mut path = None;
+    let mut date = String::new();
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("Path=") {
+            path = Some(PathBuf::from(std::ffi::OsString::from_vec(percent_decode(v.trim()))));
+        } else if let Some(v) = line.strip_prefix("DeletionDate=") {
+            date = v.trim().replace('T', " ");
+        }
+    }
+    let path = path?;
+    // Path tương đối: tính từ thư mục gốc chứa thùng rác (với thùng rác trong HOME là "/")
+    let path = if path.is_absolute() { path } else { PathBuf::from("/").join(path) };
+    Some((path, date))
+}
+
+/// Khôi phục về vị trí gốc; trả về đường dẫn đã khôi phục.
+/// Chỗ cũ đã có file cùng tên thì thêm hậu tố " (2)", " (3)"…
+pub fn restore_from_trash(p: &Path) -> io::Result<PathBuf> {
+    let (orig, _) = trash_origin(p).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing .trashinfo"))?;
+    if let Some(parent) = orig.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut dest = orig.clone();
+    let mut k = 2;
+    while fs::symlink_metadata(&dest).is_ok() {
+        let stem = orig.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let ext = orig.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        dest = orig.with_file_name(format!("{stem} ({k}){ext}"));
+        k += 1;
+    }
+    if fs::rename(p, &dest).is_err() {
+        // khác ổ đĩa: chép rồi xoá
+        copy_recursive(p, &dest)?;
+        if fs::symlink_metadata(p)?.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }?;
+    }
+    if let Some(info) = trash_info_path(p) {
+        let _ = fs::remove_file(info);
+    }
+    Ok(dest)
+}
+
+/// Tất cả mục cấp đầu của thùng rác (kể cả ẩn).
+pub fn trash_items() -> Vec<PathBuf> {
+    fs::read_dir(trash_dir()).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default()
 }
 
 /// Tổng dung lượng + số file + số thư mục (đệ quy, không theo symlink).

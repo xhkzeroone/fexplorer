@@ -49,6 +49,9 @@ pub enum Action {
     Rename,
     Delete,
     DeletePermanent,
+    /// Thùng rác: đưa mục đã chọn về chỗ cũ
+    Restore,
+    EmptyTrash,
     SelectAll,
     SelectNone,
     InvertSelection,
@@ -111,4 +114,9 @@ pub struct MenuState {
     pub desc: bool,
     pub lang: String,
     pub start_this_pc: bool,
+    /// Đang xem thùng rác
+    pub in_trash: bool,
+    /// Mục đã chọn đều khôi phục được (ở cấp đầu thùng rác)
+    pub can_restore: bool,
+    pub trash_empty: bool,
 }

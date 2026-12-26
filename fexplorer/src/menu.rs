@@ -24,23 +24,25 @@ pub fn build(st: &MenuState) -> Vec<M<Action>> {
             M::action(tr!("act.quit"), Quit).shortcut(&["Control", "q"]).icon("application-exit"),
         ],
     );
-    let edit = M::submenu(
-        tr!("menu.edit"),
-        vec![
-            M::action(tr!("act.cut"), Cut).shortcut(&["Control", "x"]).icon("edit-cut").enabled(sel),
-            M::action(tr!("act.copy"), Copy).shortcut(&["Control", "c"]).icon("edit-copy").enabled(sel),
-            M::action(tr!("act.paste"), Paste).shortcut(&["Control", "v"]).icon("edit-paste").enabled(st.can_paste && st.in_dir),
-            M::separator(),
-            M::action(tr!("act.rename"), Rename).shortcut(&["F2"]).icon("edit-rename").enabled(st.single_selection),
-            M::action(tr!("act.delete"), Delete).shortcut(&["Delete"]).icon("user-trash").enabled(sel),
-            M::separator(),
-            M::action(tr!("act.select_all"), SelectAll).shortcut(&["Control", "a"]).icon("edit-select-all"),
-            M::action(tr!("act.select_none"), SelectNone).icon("edit-select-none").enabled(sel),
-            M::action(tr!("act.invert_selection"), InvertSelection).shortcut(&["Control", "i"]).icon("edit-select-invert"),
-            M::separator(),
-            M::action(tr!("act.copy_path"), CopyPath).shortcut(&["Control", "Shift", "c"]).icon("edit-copy-path"),
-        ],
-    );
+    let mut edit_items = vec![
+        M::action(tr!("act.cut"), Cut).shortcut(&["Control", "x"]).icon("edit-cut").enabled(sel),
+        M::action(tr!("act.copy"), Copy).shortcut(&["Control", "c"]).icon("edit-copy").enabled(sel),
+        M::action(tr!("act.paste"), Paste).shortcut(&["Control", "v"]).icon("edit-paste").enabled(st.can_paste && st.in_dir),
+        M::separator(),
+        M::action(tr!("act.rename"), Rename).shortcut(&["F2"]).icon("edit-rename").enabled(st.single_selection),
+        M::action(tr!(if st.in_trash { "act.delete_permanent" } else { "act.delete" }), Delete).shortcut(&["Delete"]).icon(if st.in_trash { "edit-delete" } else { "user-trash" }).enabled(sel),
+        M::separator(),
+        M::action(tr!("act.select_all"), SelectAll).shortcut(&["Control", "a"]).icon("edit-select-all"),
+        M::action(tr!("act.select_none"), SelectNone).icon("edit-select-none").enabled(sel),
+        M::action(tr!("act.invert_selection"), InvertSelection).shortcut(&["Control", "i"]).icon("edit-select-invert"),
+        M::separator(),
+        M::action(tr!("act.copy_path"), CopyPath).shortcut(&["Control", "Shift", "c"]).icon("edit-copy-path"),
+    ];
+    if st.in_trash {
+        edit_items.insert(6, M::action(tr!("act.restore"), Restore).icon("edit-undo").enabled(st.can_restore));
+        edit_items.insert(7, M::action(tr!("act.empty_trash"), EmptyTrash).icon("trash-empty").enabled(!st.trash_empty));
+    }
+    let edit = M::submenu(tr!("menu.edit"), edit_items);
     let mut sort: Vec<M<Action>> = SortKey::ALL.iter().map(|k| M::action(k.label(), SortBy(*k)).radio(st.sort == *k)).collect();
     sort.push(M::separator());
     sort.push(M::action(tr!("act.ascending"), SortAscending).radio(!st.desc));

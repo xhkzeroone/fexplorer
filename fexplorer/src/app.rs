@@ -592,6 +592,35 @@ impl App {
                     self.start_rename(sel[0].clone());
                 }
             }
+            // Trong thùng rác, Delete = xoá vĩnh viễn (có hỏi lại)
+            Delete if cur_dir.as_deref().is_some_and(fsutil::in_trash) => {
+                if !sel.is_empty() {
+                    self.confirm_delete = Some(sel);
+                }
+            }
+            Restore => {
+                let items: Vec<PathBuf> = sel.into_iter().filter(|p| fsutil::is_trash_item(p)).collect();
+                if items.is_empty() {
+                    return;
+                }
+                self.spawn_job(ctx, move || {
+                    let mut errors = vec![];
+                    let mut n = 0;
+                    for p in &items {
+                        match fsutil::restore_from_trash(p) {
+                            Ok(_) => n += 1,
+                            Err(e) => errors.push(format!("{}: {e}", p.display())),
+                        }
+                    }
+                    JobMsg::Done { msg: tr!("status.restored", n = n), errors, select: vec![] }
+                });
+            }
+            EmptyTrash => {
+                let all = fsutil::trash_items();
+                if !all.is_empty() {
+                    self.confirm_delete = Some(all);
+                }
+            }
             Delete => {
                 if sel.is_empty() {
                     return;
@@ -823,6 +852,9 @@ impl App {
             desc: self.desc,
             lang: w11ui::i18n::current(),
             start_this_pc: start_this_pc(),
+            in_trash: t.loc.dir().is_some_and(fsutil::in_trash),
+            can_restore: !t.selected.is_empty() && t.selected.iter().all(|p| fsutil::is_trash_item(p)),
+            trash_empty: t.loc.dir().is_some_and(fsutil::in_trash) && t.entries.is_empty(),
         }
     }
 
@@ -1216,8 +1248,24 @@ fn open_with_menu(ui: &mut Ui, db: &AppDb, paths: &[PathBuf], req: &mut Option<O
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Menu chuột phải cho mục trong thùng rác (như Recycle Bin của Windows 11)
+fn trash_item_menu(ui: &mut Ui, out: &mut Vec<Action>, paths: &[PathBuf]) {
+    use Action::*;
+    ctxmenu::begin(ui);
+    let restorable = paths.iter().all(|p| fsutil::is_trash_item(p));
+    mii(ui, out, Some(Icon::Back), &tr!("act.restore"), "", Restore, restorable);
+    ctxmenu::separator(ui);
+    mii(ui, out, Some(Icon::Cut), &tr!("act.cut"), "Ctrl+X", Cut, true);
+    mii(ui, out, Some(Icon::Delete), &tr!("act.delete_permanent"), "Delete", DeletePermanent, true);
+    ctxmenu::separator(ui);
+    mii(ui, out, Some(Icon::Info), &tr!("act.properties"), "Alt+Enter", Properties, paths.len() <= 1);
+}
+
 fn item_menu(ui: &mut Ui, out: &mut Vec<Action>, single: bool, is_dir: bool, db: &AppDb, paths: &[PathBuf], req: &mut Option<OwReq>) {
     use Action::*;
+    if paths.first().is_some_and(|p| fsutil::in_trash(p)) {
+        return trash_item_menu(ui, out, paths);
+    }
     ctxmenu::begin(ui);
     // Hàng nút trên cùng như Windows 11: Cắt, Sao chép, Đổi tên, Xoá
     let bar = [
@@ -1296,6 +1344,15 @@ fn bg_menu(ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
     ctxmenu::begin(ui);
     view_sort_items(ui, out, st);
     mii(ui, out, Some(Icon::Refresh), &tr!("act.refresh"), "F5", Refresh, true);
+    if st.in_trash {
+        // Thùng rác: không có Dán/Tạo mới/Ghim
+        ctxmenu::separator(ui);
+        mii(ui, out, Some(Icon::Trash), &tr!("act.empty_trash"), "", EmptyTrash, !st.trash_empty);
+        if st.has_selection {
+            mii(ui, out, Some(Icon::Back), &tr!("act.restore"), "", Restore, st.can_restore);
+        }
+        return;
+    }
     ctxmenu::separator(ui);
     mii(ui, out, Some(Icon::Paste), &tr!("act.paste"), "Ctrl+V", Paste, st.can_paste);
     ctxmenu::separator(ui);
@@ -1688,6 +1745,15 @@ impl App {
                     }
                 });
                 ui.separator();
+                if st.in_trash {
+                    if ui.add_enabled_ui(!st.trash_empty, |ui| icons::text_button(ui, Icon::Trash, &tr!("act.empty_trash"), false)).inner.clicked() {
+                        out.push(EmptyTrash);
+                    }
+                    if ui.add_enabled_ui(st.can_restore, |ui| icons::text_button(ui, Icon::Back, &tr!("act.restore"), false)).inner.clicked() {
+                        out.push(Restore);
+                    }
+                    ui.separator();
+                }
                 let r = icons::text_button(ui, Icon::Sort, &*tr!("act.sort"), true);
                 egui::Popup::menu(&r).show(|ui| {
                     ui.set_min_width(180.0);
@@ -2696,6 +2762,17 @@ fn rename_field(ui: &mut Ui, rn: &mut Rename, width: f32) {
 fn breadcrumbs(loc: &Loc) -> Vec<(String, Loc)> {
     match loc {
         Loc::ThisPc => vec![(tr!("place.this_pc"), Loc::ThisPc)],
+        Loc::Dir(p) if fsutil::in_trash(p) => {
+            // Thùng rác: "Thùng rác › thư mục con…" thay cho ~/.local/share/Trash/files
+            let root = fsutil::trash_dir();
+            let mut out = vec![(tr!("place.trash"), Loc::Dir(root.clone()))];
+            let mut acc = root.clone();
+            for c in p.strip_prefix(&root).unwrap_or(Path::new("")).components() {
+                acc.push(c);
+                out.push((c.as_os_str().to_string_lossy().to_string(), Loc::Dir(acc.clone())));
+            }
+            out
+        }
         Loc::Dir(p) => {
             let home = dirs::home_dir();
             let (mut acc, mut out, rest): (PathBuf, Vec<(String, Loc)>, PathBuf) = match &home {

@@ -11,6 +11,8 @@ menu:
   help: _Trợ giúp
   language: Ngôn ngữ
 act:
+  restore: Khôi phục
+  empty_trash: Dọn sạch thùng rác
   pin: Ghim vào menu trái
   unpin: Bỏ ghim khỏi menu trái
   open_with: Mở bằng
@@ -84,6 +86,7 @@ place:
   drive_info: "%{free} trống / %{total}  ·  %{fs}  ·  %{dev}"
   search_in: "Tìm trong %{name}"
 status:
+  restored: "Đã khôi phục %{n} mục"
   items: "%{n} mục"
   selected: "Đã chọn %{n} mục"
   working: Đang xử lý…
