@@ -1,0 +1,211 @@
+app:
+  name: File Explorer
+  about_text: "A file manager written in Rust + egui,\ninspired by Windows 11 File Explorer and macOS Finder."
+  version: "Version %{v}"
+  title: "%{loc} — File Explorer"
+menu:
+  file: _File
+  edit: _Edit
+  view: _View
+  go: _Go
+  help: _Help
+  language: Language
+act:
+  pin: Pin to Quick access
+  unpin: Unpin from Quick access
+  open_with: Open with
+  default: default
+  choose_app: Choose another app…
+  new_tab: New tab
+  new_window: New window
+  new_folder: New folder
+  new_file: New text document
+  new: New
+  folder: Folder
+  text_document: Text document
+  open: Open
+  open_new_tab: Open in new tab
+  open_terminal: Open in Terminal
+  properties: Properties
+  close_tab: Close tab
+  quit: Quit
+  cut: Cut
+  copy: Copy
+  paste: Paste
+  rename: Rename
+  delete: Move to Trash
+  delete_short: Delete
+  delete_permanent: Delete permanently
+  select_all: Select all
+  select_none: Select none
+  invert_selection: Invert selection
+  copy_path: Copy as path
+  details: Details
+  large_icons: Large icons
+  sort_by: Sort by
+  ascending: Ascending
+  descending: Descending
+  preview_pane: Preview pane
+  quick_look: Quick Look
+  hidden_items: Hidden items
+  refresh: Refresh
+  back: Back
+  forward: Forward
+  up: Up to parent folder
+  enter_path: Enter path…
+  search: Search…
+  shortcuts: Keyboard shortcuts
+  about: About
+  open_to: Open File Explorer to
+  more: See more
+  sort: Sort
+  view: View
+  open_default: Open with default app
+  close_ql: Close (Space / Esc)
+sort:
+  name: Name
+  modified: Date modified
+  type: Type
+  size: Size
+place:
+  home: Home
+  desktop: Desktop
+  documents: Documents
+  downloads: Downloads
+  pictures: Pictures
+  music: Music
+  videos: Videos
+  this_pc: This PC
+  trash: Trash
+  system_drive: System drive
+  folders: Folders
+  devices: Devices and drives
+  drive_info: "%{free} free of %{total}  ·  %{fs}  ·  %{dev}"
+  search_in: "Search %{name}"
+status:
+  items: "%{n} items"
+  selected: "%{n} items selected"
+  working: Working…
+  copied_clip: "%{n} items copied to clipboard"
+  cut_clip: "%{n} items cut to clipboard"
+  copied: "Copied %{n} items"
+  moved: "Moved %{n} items"
+  trashed: "Moved %{n} items to Trash"
+  deleted: "Permanently deleted %{n} items"
+  renamed: "Renamed to \"%{name}\""
+  path_copied: Path copied
+  empty_folder: This folder is empty.
+  no_match: No items match your search.
+  open_failed_dir: "Couldn't open this folder"
+  menu_unavailable: "Global menu: unavailable"
+  menu_wayland: "Global menu: attached (Wayland / KWin)"
+  menu_x11: "Global menu: attached (X11)"
+  menu_pending: "Global menu: not attached"
+err:
+  launch: "Couldn't start %{app}: %{e}"
+  title: Something went wrong
+  self_copy: "Can't copy \"%{name}\" into itself"
+  trash: "Couldn't move to Trash: %{e}"
+  create: "Couldn't create item: %{e}"
+  open: "Couldn't open %{path}: %{e}"
+  rename: "Couldn't rename: %{e}"
+  slash: "File names can't contain \"/\""
+  exists: "\"%{name}\" already exists in this folder"
+  not_found: "Can't find \"%{path}\""
+dialog:
+  open_with_title: How do you want to open this file?
+  search_apps: Search apps
+  other_apps: Other apps
+  always_use: "Always use this app to open %{kind} files"
+  open: Open
+  delete_title: Delete permanently?
+  delete_one: "Are you sure you want to permanently delete \"%{name}\"? This can't be undone."
+  delete_many: "Are you sure you want to permanently delete these %{n} items? This can't be undone."
+  delete: Delete
+  cancel: Cancel
+  ok: OK
+prop:
+  location: Location
+  link_target: Links to
+  size: Size
+  size_bytes: "%{h} (%{b} bytes)"
+  contains: Contains
+  contains_val: "%{f} files, %{d} folders"
+  calculating: Calculating…
+  created: Created
+  modified: Modified
+  accessed: Accessed
+  permissions: Permissions
+  owner: Owner
+  inode: Inode
+  items: Items
+  resolution: Dimensions
+  lines: Lines
+  info: Details
+preview:
+  need_bsdtar: "bsdtar (libarchive) is needed to list this archive"
+  archive_sum: "%{files} files, %{dirs} folders  ·  %{size} unpacked"
+  archive_limit: "Showing the first %{n} entries"
+  first_page: "First page only — open the file to read more"
+  sheet_limit: "Showing %{rows} × %{cols} of %{total_rows} rows × %{total_cols} columns"
+  slide: "Slide 1 of %{n}"
+  empty_sheet: The workbook has no sheets
+  rendering: Rendering preview…
+  page: "Page %{n} of %{total}"
+  pages: "%{n} pages"
+  pages_limit: "Showing the first %{n} of %{total} pages"
+  render_failed: Couldn't render a preview
+  pick: Select a file to preview
+  selected: "%{n} items selected"
+  truncated: "… (showing the first 256 KB only)"
+  more_items: "… and %{n} more"
+type:
+  folder: File folder
+  file: File
+  app: Application
+  ext: "%{ext} File"
+  txt: Text Document
+  md: Markdown Document
+  pdf: PDF Document
+  png: PNG Image
+  jpg: JPEG Image
+  gif: GIF Image
+  svg: SVG Image
+  webp: WebP Image
+  zip: Compressed (zipped) Folder
+  mp3: MP3 Audio
+  mp4: MP4 Video
+  mkv: MKV Video
+  rs: Rust Source File
+  py: Python Source File
+  js: JavaScript File
+  json: JSON File
+  toml: TOML File
+  sh: Shell Script
+  html: HTML Document
+  desktop: Application Shortcut
+name:
+  new_folder: New folder
+  new_file: New Text Document
+  copy_suffix: " - Copy"
+  copy_suffix_n: " - Copy (%{n})"
+sc:
+  tabs: New tab / close tab
+  window: New window
+  new_folder: New folder
+  open: Open
+  quick_look: Quick Look
+  preview: Preview pane
+  rename: Rename
+  delete: Move to Trash / delete permanently
+  clipboard: Copy / cut / paste
+  select: Select all / invert selection
+  copy_path: Copy as path
+  nav: Back / forward / up
+  back: Back
+  focus: Address bar / search
+  hidden: Show hidden items
+  views: Details / large icons
+  refresh: Refresh
+  terminal: Open in Terminal
+  properties: Properties

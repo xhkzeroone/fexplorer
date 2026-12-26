@@ -1,0 +1,211 @@
+app:
+  name: Trình quản lý tệp
+  about_text: "Trình quản lý tệp viết bằng Rust + egui,\nlấy cảm hứng từ File Explorer của Windows 11 và Finder của macOS."
+  version: "Phiên bản %{v}"
+  title: "%{loc} — File Explorer"
+menu:
+  file: _Tệp
+  edit: _Chỉnh sửa
+  view: _Xem
+  go: _Đi tới
+  help: _Trợ giúp
+  language: Ngôn ngữ
+act:
+  pin: Ghim vào menu trái
+  unpin: Bỏ ghim khỏi menu trái
+  open_with: Mở bằng
+  default: mặc định
+  choose_app: Chọn ứng dụng khác…
+  new_tab: Thẻ mới
+  new_window: Cửa sổ mới
+  new_folder: Thư mục mới
+  new_file: Tài liệu văn bản mới
+  new: Mới
+  folder: Thư mục
+  text_document: Tài liệu văn bản
+  open: Mở
+  open_new_tab: Mở trong thẻ mới
+  open_terminal: Mở Terminal tại đây
+  properties: Thuộc tính
+  close_tab: Đóng thẻ
+  quit: Thoát
+  cut: Cắt
+  copy: Sao chép
+  paste: Dán
+  rename: Đổi tên
+  delete: Chuyển vào Thùng rác
+  delete_short: Xoá
+  delete_permanent: Xoá vĩnh viễn
+  select_all: Chọn tất cả
+  select_none: Bỏ chọn
+  invert_selection: Đảo vùng chọn
+  copy_path: Sao chép đường dẫn
+  details: Chi tiết
+  large_icons: Biểu tượng lớn
+  sort_by: Sắp xếp theo
+  ascending: Tăng dần
+  descending: Giảm dần
+  preview_pane: Khung xem trước
+  quick_look: Xem nhanh
+  hidden_items: Tệp ẩn
+  refresh: Làm mới
+  back: Quay lại
+  forward: Tiến tới
+  up: Lên thư mục cha
+  enter_path: Nhập đường dẫn…
+  search: Tìm kiếm…
+  shortcuts: Phím tắt
+  about: Giới thiệu
+  open_to: Khi mở File Explorer, hiện
+  more: Xem thêm
+  sort: Sắp xếp
+  view: Xem
+  open_default: Mở bằng ứng dụng mặc định
+  close_ql: Đóng (Space / Esc)
+sort:
+  name: Tên
+  modified: Ngày sửa đổi
+  type: Loại
+  size: Kích thước
+place:
+  home: Thư mục nhà
+  desktop: Màn hình nền
+  documents: Tài liệu
+  downloads: Tải xuống
+  pictures: Ảnh
+  music: Nhạc
+  videos: Video
+  this_pc: Máy tính này
+  trash: Thùng rác
+  system_drive: Ổ hệ thống
+  folders: Thư mục
+  devices: Thiết bị và ổ đĩa
+  drive_info: "%{free} trống / %{total}  ·  %{fs}  ·  %{dev}"
+  search_in: "Tìm trong %{name}"
+status:
+  items: "%{n} mục"
+  selected: "Đã chọn %{n} mục"
+  working: Đang xử lý…
+  copied_clip: "Đã sao chép %{n} mục vào bộ nhớ tạm"
+  cut_clip: "Đã cắt %{n} mục vào bộ nhớ tạm"
+  copied: "Đã sao chép %{n} mục"
+  moved: "Đã di chuyển %{n} mục"
+  trashed: "Đã chuyển %{n} mục vào Thùng rác"
+  deleted: "Đã xoá vĩnh viễn %{n} mục"
+  renamed: "Đã đổi tên thành \"%{name}\""
+  path_copied: Đã sao chép đường dẫn
+  empty_folder: Thư mục này trống.
+  no_match: Không có mục nào khớp với tìm kiếm.
+  open_failed_dir: Không mở được thư mục
+  menu_unavailable: "Global menu: không khả dụng"
+  menu_wayland: "Global menu: đã gắn (Wayland / KWin)"
+  menu_x11: "Global menu: đã gắn (X11)"
+  menu_pending: "Global menu: chưa gắn"
+err:
+  launch: "Không khởi chạy được %{app}: %{e}"
+  title: Có lỗi xảy ra
+  self_copy: "Không thể chép \"%{name}\" vào chính nó"
+  trash: "Không chuyển được vào Thùng rác: %{e}"
+  create: "Không tạo được: %{e}"
+  open: "Không mở được %{path}: %{e}"
+  rename: "Không đổi tên được: %{e}"
+  slash: "Tên không được chứa ký tự \"/\""
+  exists: "\"%{name}\" đã tồn tại trong thư mục này"
+  not_found: "Không tìm thấy \"%{path}\""
+dialog:
+  open_with_title: Bạn muốn mở tệp này bằng gì?
+  search_apps: Tìm ứng dụng
+  other_apps: Ứng dụng khác
+  always_use: "Luôn dùng ứng dụng này để mở tệp %{kind}"
+  open: Mở
+  delete_title: Xoá vĩnh viễn?
+  delete_one: "Bạn có chắc muốn xoá vĩnh viễn \"%{name}\"? Thao tác này không thể hoàn tác."
+  delete_many: "Bạn có chắc muốn xoá vĩnh viễn %{n} mục này? Thao tác này không thể hoàn tác."
+  delete: Xoá
+  cancel: Huỷ
+  ok: OK
+prop:
+  location: Vị trí
+  link_target: Liên kết tới
+  size: Kích thước
+  size_bytes: "%{h} (%{b} byte)"
+  contains: Chứa
+  contains_val: "%{f} tệp, %{d} thư mục"
+  calculating: Đang tính…
+  created: Tạo lúc
+  modified: Sửa đổi
+  accessed: Truy cập
+  permissions: Quyền
+  owner: Chủ sở hữu
+  inode: Inode
+  items: Số mục
+  resolution: Độ phân giải
+  lines: Số dòng
+  info: Thông tin
+preview:
+  need_bsdtar: "Cần bsdtar (libarchive) để xem file nén này"
+  archive_sum: "%{files} file, %{dirs} thư mục  ·  %{size} khi giải nén"
+  archive_limit: "Đang hiện %{n} mục đầu"
+  first_page: "Chỉ hiện trang đầu — mở file để đọc tiếp"
+  sheet_limit: "Đang hiện %{rows} × %{cols} trong %{total_rows} hàng × %{total_cols} cột"
+  slide: "Slide 1 / %{n}"
+  empty_sheet: Sổ tính không có sheet nào
+  rendering: Đang tạo bản xem trước…
+  page: "Trang %{n} / %{total}"
+  pages: "%{n} trang"
+  pages_limit: "Đang hiện %{n} trang đầu trong %{total} trang"
+  render_failed: Không tạo được bản xem trước
+  pick: Chọn một tệp để xem trước
+  selected: "Đã chọn %{n} mục"
+  truncated: "… (chỉ hiển thị 256 KB đầu)"
+  more_items: "… và %{n} mục khác"
+type:
+  folder: Thư mục
+  file: Tệp
+  app: Ứng dụng
+  ext: "Tệp %{ext}"
+  txt: Tài liệu văn bản
+  md: Tài liệu Markdown
+  pdf: Tài liệu PDF
+  png: Ảnh PNG
+  jpg: Ảnh JPEG
+  gif: Ảnh GIF
+  svg: Ảnh SVG
+  webp: Ảnh WebP
+  zip: Thư mục nén (zip)
+  mp3: Âm thanh MP3
+  mp4: Video MP4
+  mkv: Video MKV
+  rs: Mã nguồn Rust
+  py: Mã nguồn Python
+  js: Tệp JavaScript
+  json: Tệp JSON
+  toml: Tệp TOML
+  sh: Shell script
+  html: Tài liệu HTML
+  desktop: Lối tắt ứng dụng
+name:
+  new_folder: Thư mục mới
+  new_file: Tài liệu văn bản mới
+  copy_suffix: " - Bản sao"
+  copy_suffix_n: " - Bản sao (%{n})"
+sc:
+  tabs: Thẻ mới / đóng thẻ
+  window: Cửa sổ mới
+  new_folder: Thư mục mới
+  open: Mở
+  quick_look: Xem nhanh
+  preview: Khung xem trước
+  rename: Đổi tên
+  delete: Thùng rác / xoá vĩnh viễn
+  clipboard: Sao chép / cắt / dán
+  select: Chọn tất cả / đảo vùng chọn
+  copy_path: Sao chép đường dẫn
+  nav: Quay lại / tiến tới / lên cấp
+  back: Quay lại
+  focus: Thanh địa chỉ / tìm kiếm
+  hidden: Hiện tệp ẩn
+  views: Chi tiết / biểu tượng lớn
+  refresh: Làm mới
+  terminal: Mở Terminal
+  properties: Thuộc tính
