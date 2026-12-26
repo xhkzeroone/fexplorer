@@ -1917,9 +1917,6 @@ impl App {
                     if icons::button(ui, Icon::ViewDetails, &format!("{} (Ctrl+1)", tr!("act.details")), self.view == ViewMode::Details).clicked() {
                         out.push(Action::ViewDetails);
                     }
-                    if let Some(MenuStatus::Unavailable(n)) = self.menu.as_ref().map(|m| m.status()) {
-                        ui.label(RichText::new(tr!("status.menu_unavailable")).weak().small()).on_hover_text(n);
-                    }
                 });
             });
         });
@@ -2673,12 +2670,16 @@ impl App {
                     });
                 });
                 ui.label(tr!("app.about_text"));
-                ui.label(match &menu {
-                    Some(MenuStatus::Wayland) => tr!("status.menu_wayland"),
-                    Some(MenuStatus::X11) => tr!("status.menu_x11"),
-                    Some(MenuStatus::Unavailable(_)) => tr!("status.menu_unavailable"),
-                    _ => tr!("status.menu_pending"),
-                });
+                // Chỉ nói khi Global Menu đang chạy; không có thì im lặng
+                match &menu {
+                    Some(MenuStatus::Wayland) => {
+                        ui.label(tr!("status.menu_wayland"));
+                    }
+                    Some(MenuStatus::X11) => {
+                        ui.label(tr!("status.menu_x11"));
+                    }
+                    _ => {}
+                }
             });
         }
 
