@@ -11,6 +11,8 @@ menu:
   help: _Help
   language: Language
 act:
+  unmount: Unmount
+  eject: Eject
   restore: Restore
   empty_trash: Empty Trash
   pin: Pin to Quick access
@@ -71,6 +73,8 @@ sort:
   type: Type
   size: Size
 place:
+  not_mounted: Not mounted
+  drive_unmounted: "%{total}  ·  %{fs}  ·  not mounted — click to open"
   home: Home
   desktop: Desktop
   documents: Documents
@@ -81,11 +85,14 @@ place:
   this_pc: This PC
   trash: Trash
   system_drive: System drive
+  volume: "%{size} Volume"
   folders: Folders
   devices: Devices and drives
   drive_info: "%{free} free of %{total}  ·  %{fs}  ·  %{dev}"
   search_in: "Search %{name}"
 status:
+  mounting: "Mounting %{name}…"
+  unmounted: "%{name} can be safely removed"
   restored: "Restored %{n} items"
   items: "%{n} items"
   selected: "%{n} items selected"
@@ -106,6 +113,8 @@ status:
   menu_x11: "Global menu: attached (X11)"
   menu_pending: "Global menu: not attached"
 err:
+  mount: "Couldn't mount: %{e}"
+  unmount: "Couldn't unmount: %{e}"
   launch: "Couldn't start %{app}: %{e}"
   title: Something went wrong
   self_copy: "Can't copy \"%{name}\" into itself"

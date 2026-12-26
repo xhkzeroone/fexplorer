@@ -160,6 +160,10 @@ impl Tab {
 
 enum JobMsg {
     Done { msg: String, errors: Vec<String>, select: Vec<PathBuf> },
+    /// Mount xong (udisks): mở điểm mount
+    Mounted { result: Result<PathBuf, String>, new_tab: bool },
+    /// Tháo / đẩy ra xong
+    Unmounted { mount: PathBuf, label: String, err: Option<String> },
     Stats { path: PathBuf, stats: (u64, u64, u64) },
 }
 
@@ -205,6 +209,9 @@ pub struct App {
     job_rx: Receiver<JobMsg>,
     drives: Vec<Drive>,
     drives_at: f64,
+    drives_sig: String,
+    /// Yêu cầu từ menu trái / This PC: mount rồi mở, tháo, đẩy ra
+    drive_req: Option<DriveReq>,
     last_check: f64,
     previewer: preview::Previewer,
     menu: Option<GlobalMenu<Action>>,
@@ -388,6 +395,8 @@ impl App {
             job_rx,
             drives: fsutil::drives(),
             drives_at: 0.0,
+            drives_sig: fsutil::drives_signature(),
+            drive_req: None,
             last_check: 0.0,
             previewer: Default::default(),
             menu,
@@ -1437,6 +1446,41 @@ impl eframe::App for App {
                     self.busy = self.busy.saturating_sub(1);
                     self.stats.insert(path, stats);
                 }
+                JobMsg::Mounted { result, new_tab } => {
+                    self.busy = self.busy.saturating_sub(1);
+                    self.drives = fsutil::drives();
+                    self.drives_sig = fsutil::drives_signature();
+                    match result {
+                        Ok(m) if new_tab => {
+                            let mut t = Tab::new(Loc::Dir(m));
+                            let (h, so, d) = (self.show_hidden, self.sort, self.desc);
+                            t.load(h, so, d);
+                            self.tabs.push(t);
+                            self.active = self.tabs.len() - 1;
+                        }
+                        Ok(m) => self.nav_to = Some(Loc::Dir(m)),
+                        Err(e) => self.errors.push(tr!("err.mount", e = e)),
+                    }
+                }
+                JobMsg::Unmounted { mount, label, err } => {
+                    self.busy = self.busy.saturating_sub(1);
+                    self.drives = fsutil::drives();
+                    self.drives_sig = fsutil::drives_signature();
+                    match err {
+                        Some(e) => self.errors.push(tr!("err.unmount", e = e)),
+                        None => {
+                            // Tab đang mở trong ổ vừa tháo: về This PC
+                            for t in &mut self.tabs {
+                                if t.loc.dir().is_some_and(|d| d.starts_with(&mount)) {
+                                    t.loc = Loc::ThisPc;
+                                    t.entries.clear();
+                                    t.selected.clear();
+                                }
+                            }
+                            self.set_status(&ctx, tr!("status.unmounted", name = label));
+                        }
+                    }
+                }
             }
         }
 
@@ -1462,7 +1506,10 @@ impl eframe::App for App {
                     }
                 }
             }
-            if self.tab().loc == Loc::ThisPc && now - self.drives_at > 5.0 {
+            // Cắm/rút USB, mount/tháo: quét lại ngay; ở This PC thì cập nhật dung lượng trống mỗi 5 giây
+            let sig = fsutil::drives_signature();
+            if sig != self.drives_sig || (self.tab().loc == Loc::ThisPc && now - self.drives_at > 5.0) {
+                self.drives_sig = sig;
                 self.drives_at = now;
                 self.drives = fsutil::drives();
             }
@@ -1881,11 +1928,13 @@ impl App {
     fn sidebar(&mut self, ui: &mut Ui) {
         let cur = self.tab().loc.clone();
         let go: std::cell::Cell<Option<Loc>> = std::cell::Cell::new(None);
+        let drive_req_cell: std::cell::Cell<Option<DriveReq>> = std::cell::Cell::new(None);
         let mut new_tab: Option<Loc> = None;
         let mut unpin: Option<PathBuf> = None;
         egui::Panel::left("side").resizable(true).default_size(210.0).size_range(150.0..=360.0).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(6.0);
+                let drive_req = &drive_req_cell;
                 let row = |ui: &mut Ui, icon: Icon, label: &str, loc: Option<Loc>, indent: f32| {
                     let Some(loc) = loc else { return };
                     if icons::side_row(ui, icon, label, cur == loc, indent).clicked() {
@@ -1943,8 +1992,14 @@ impl App {
                 ui.separator();
                 row(ui, Icon::Pc, &*tr!("place.this_pc"), Some(Loc::ThisPc), 0.0);
                 for d in &self.drives {
-                    let label = format!("{} ({})", d.label, d.mount.display());
-                    row(ui, Icon::Drive, &label, Some(Loc::Dir(d.mount.clone())), 14.0);
+                    let label = if d.mounted && d.is_system() { format!("{} ({})", d.label, d.mount.display()) } else { d.label.clone() };
+                    let sel = d.mounted && cur == Loc::Dir(d.mount.clone());
+                    let resp = icons::side_row_custom(ui, &label, sel, 14.0, false, |ui, r| drive_icon(ui, r, d));
+                    let resp = resp.on_hover_text(if d.mounted { d.mount.display().to_string() } else { format!("{} · {}", d.device, tr!("place.not_mounted")) });
+                    if resp.clicked() {
+                        drive_req.set(Some(DriveReq::Open { dev: d.device.clone(), new_tab: false }));
+                    }
+                    resp.context_menu(|ui| drive_menu(ui, d, &drive_req));
                 }
                 ui.separator();
                 row(ui, Icon::Trash, &*tr!("place.trash"), Some(Loc::Dir(fsutil::trash_dir())), 0.0);
@@ -1952,6 +2007,9 @@ impl App {
         });
         if let Some(l) = go.into_inner() {
             self.nav_to = Some(l);
+        }
+        if let Some(r) = drive_req_cell.into_inner() {
+            self.drive_req = Some(r);
         }
         if let Some(p) = unpin {
             crate::pins::unpin(&[p]);
@@ -2315,15 +2373,32 @@ impl App {
             ui.label(RichText::new(tr!("place.devices")).strong());
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
+                let req = std::cell::Cell::new(None);
                 for d in &self.drives {
                     let (rect, resp) = ui.allocate_exact_size(vec2(300.0, 72.0), Sense::click());
                     if resp.hovered() {
                         ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
                     }
-                    let ir = Rect::from_center_size(pos2(rect.min.x + 30.0, rect.center().y), vec2(36.0, 36.0));
-                    icons::place(ui, ir, Icon::Drive);
+                    let ir = Rect::from_center_size(pos2(rect.min.x + 30.0, rect.center().y), vec2(46.0, 46.0));
+                    drive_icon(ui, ir, d);
                     let x = rect.min.x + 60.0;
-                    ui.painter().text(pos2(x, rect.min.y + 16.0), Align2::LEFT_CENTER, format!("{} ({})", d.label, d.mount.display()), egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color());
+                    let title = if d.mounted { format!("{} ({})", d.label, d.mount.display()) } else { d.label.clone() };
+                    ui.painter().text(pos2(x, rect.min.y + 16.0), Align2::LEFT_CENTER, title, egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color());
+                    resp.context_menu(|ui| drive_menu(ui, d, &req));
+                    if !d.mounted {
+                        // Chưa mount: không có dung lượng trống, bấm để mount
+                        ui.painter().text(
+                            pos2(x, rect.min.y + 42.0),
+                            Align2::LEFT_CENTER,
+                            tr!("place.drive_unmounted", total = fsutil::human_size(d.total), fs = d.fstype, dev = d.device),
+                            egui::TextStyle::Small.resolve(ui.style()),
+                            ui.visuals().weak_text_color(),
+                        );
+                        if resp.clicked() {
+                            req.set(Some(DriveReq::Open { dev: d.device.clone(), new_tab: false }));
+                        }
+                        continue;
+                    }
                     let used = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
                     let bar = Rect::from_min_size(pos2(x, rect.min.y + 32.0), vec2(rect.max.x - x - 12.0, 8.0));
                     ui.painter().rect_filled(bar, 3.0, ui.visuals().widgets.inactive.bg_fill);
@@ -2340,11 +2415,69 @@ impl App {
                         go = Some(Loc::Dir(d.mount.clone()));
                     }
                 }
+                if let Some(r) = req.into_inner() {
+                    self.drive_req = Some(r);
+                }
             });
         });
         if let Some(l) = go {
             self.nav_to = Some(l);
         }
+        self.run_drive_req(ui.ctx());
+    }
+
+    fn run_drive_req(&mut self, ctx: &egui::Context) {
+        let Some(req) = self.drive_req.take() else { return };
+        match req {
+            DriveReq::Open { dev, new_tab } => {
+                let Some(d) = self.drives.iter().find(|d| d.device == dev).cloned() else { return };
+                if d.mounted {
+                    if new_tab {
+                        let mut t = Tab::new(Loc::Dir(d.mount.clone()));
+                        self.reload_tab_of(&mut t);
+                        self.tabs.push(t);
+                        self.active = self.tabs.len() - 1;
+                    } else {
+                        self.nav_to = Some(Loc::Dir(d.mount));
+                    }
+                    return;
+                }
+                self.set_status(ctx, tr!("status.mounting", name = d.label));
+                // udisks hỏi mật khẩu qua polkit (hộp thoại của KDE) nếu ổ cần quyền
+                self.spawn_job(ctx, move || {
+                    let result = udisks(&["mount", "-b", &dev]).and_then(|out| {
+                        // "Mounted /dev/sdb1 at /run/media/user/USB"
+                        out.trim().rsplit_once(" at ").map(|(_, m)| PathBuf::from(m.trim_end_matches('.'))).ok_or(out)
+                    });
+                    JobMsg::Mounted { result, new_tab }
+                });
+            }
+            DriveReq::Unmount { dev, eject } => {
+                let Some(d) = self.drives.iter().find(|d| d.device == dev).cloned() else { return };
+                // tab đang mở trong ổ: rời ra trước để ổ không bị bận
+                for t in &mut self.tabs {
+                    if d.mounted && t.loc.dir().is_some_and(|x| x.starts_with(&d.mount)) {
+                        t.loc = Loc::ThisPc;
+                        t.entries.clear();
+                        t.selected.clear();
+                    }
+                }
+                self.spawn_job(ctx, move || {
+                    let mut err = None;
+                    if d.mounted {
+                        err = udisks(&["unmount", "-b", &d.device]).err();
+                    }
+                    if err.is_none() && eject {
+                        err = udisks(&["power-off", "-b", &d.disk]).err();
+                    }
+                    JobMsg::Unmounted { mount: d.mount, label: d.label, err }
+                });
+            }
+        }
+    }
+
+    fn reload_tab_of(&self, t: &mut Tab) {
+        t.load(self.show_hidden, self.sort, self.desc);
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
@@ -2703,6 +2836,66 @@ fn entry_icon(ui: &Ui, r: Rect, e: &fsutil::Entry) {
         }
     } else {
         icons::file(ui, r, e.kind, &e.ext);
+    }
+}
+
+enum DriveReq {
+    /// Mở ổ (chưa mount thì mount trước)
+    Open { dev: String, new_tab: bool },
+    /// Tháo; `eject` = tháo rồi tắt nguồn ổ (USB)
+    Unmount { dev: String, eject: bool },
+}
+
+fn drive_icon(ui: &Ui, r: Rect, d: &Drive) {
+    let kind = if d.removable {
+        icons::DriveKind::Usb
+    } else if d.mounted && d.mount == Path::new("/") {
+        icons::DriveKind::System
+    } else {
+        icons::DriveKind::Disk
+    };
+    icons::paint_drive(ui.painter(), r, kind);
+}
+
+/// Menu chuột phải của ổ đĩa (menu trái và This PC)
+fn drive_menu(ui: &mut Ui, d: &Drive, req: &std::cell::Cell<Option<DriveReq>>) {
+    ctxmenu::begin(ui);
+    if ctxmenu::item(ui, Some(Icon::Open), &tr!("act.open"), "", true).clicked() {
+        req.set(Some(DriveReq::Open { dev: d.device.clone(), new_tab: false }));
+        ui.close();
+    }
+    if ctxmenu::item(ui, Some(Icon::NewTab), &tr!("act.open_new_tab"), "", true).clicked() {
+        req.set(Some(DriveReq::Open { dev: d.device.clone(), new_tab: true }));
+        ui.close();
+    }
+    if d.mounted && !d.is_system() {
+        ctxmenu::separator(ui);
+        if ctxmenu::item(ui, Some(Icon::Up), &tr!("act.unmount"), "", true).clicked() {
+            req.set(Some(DriveReq::Unmount { dev: d.device.clone(), eject: false }));
+            ui.close();
+        }
+    }
+    if d.removable {
+        if !(d.mounted && !d.is_system()) {
+            ctxmenu::separator(ui);
+        }
+        if ctxmenu::item(ui, Some(Icon::Up), &tr!("act.eject"), "", !d.is_system()).clicked() {
+            req.set(Some(DriveReq::Unmount { dev: d.device.clone(), eject: true }));
+            ui.close();
+        }
+    }
+}
+
+/// Chạy udisksctl; lỗi trả về dòng thông báo của nó.
+fn udisks(args: &[&str]) -> Result<String, String> {
+    match std::process::Command::new("udisksctl").args(args).stdin(std::process::Stdio::null()).output() {
+        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+        Ok(o) => {
+            let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            // "Error mounting /dev/x: GDBus.Error:…: lý do" -> lấy lý do
+            Err(e.rsplit(": ").next().unwrap_or(&e).to_string())
+        }
+        Err(e) => Err(format!("udisksctl: {e}")),
     }
 }
 

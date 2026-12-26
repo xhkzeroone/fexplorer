@@ -1,5 +1,6 @@
 //! Đọc thư mục, sao chép/di chuyển, ổ đĩa, định dạng kích thước & loại file.
 
+use std::collections::HashMap;
 use std::ffi::CString;
 use std::fs;
 use std::io;
@@ -409,47 +410,162 @@ pub fn dir_stats(p: &Path) -> (u64, u64, u64) {
 
 #[derive(Clone, Debug)]
 pub struct Drive {
+    /// Thiết bị, vd. /dev/sdb1
     pub device: String,
+    /// Điểm mount; rỗng khi chưa mount
     pub mount: PathBuf,
     pub fstype: String,
     pub total: u64,
     pub free: u64,
     pub label: String,
+    pub mounted: bool,
+    /// USB, thẻ nhớ… (đẩy ra được)
+    pub removable: bool,
+    /// Ổ đĩa chứa phân vùng (để tắt nguồn khi đẩy ra), vd. /dev/sdb
+    pub disk: String,
 }
 
-pub fn drives() -> Vec<Drive> {
-    let Ok(txt) = fs::read_to_string("/proc/mounts") else { return vec![] };
-    let mut seen = std::collections::HashSet::new();
+impl Drive {
+    /// Ổ của hệ thống (/, /home…): không cho tháo
+    pub fn is_system(&self) -> bool {
+        self.mounted && !(self.mount.starts_with("/run/media") || self.mount.starts_with("/media") || self.mount.starts_with("/mnt"))
+    }
+}
+
+/// Dữ liệu đổi khi cắm/rút ổ hoặc mount/tháo: dùng để biết lúc nào cần quét lại (rẻ).
+pub fn drives_signature() -> String {
+    let mut s = fs::read_to_string("/proc/mounts").unwrap_or_default();
+    if let Ok(rd) = fs::read_dir("/sys/class/block") {
+        let mut v: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        s.push_str(&v.join(","));
+    }
+    s
+}
+
+/// Giải mã `\x20`… trong giá trị của `lsblk -P`.
+fn unescape_hex(v: &str) -> String {
     let mut out = Vec::new();
+    let b = v.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 3 < b.len() && b[i + 1] == b'x' {
+            if let Ok(x) = u8::from_str_radix(&v[i + 2..i + 4], 16) {
+                out.push(x);
+                i += 4;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn lsblk_rows() -> Option<Vec<HashMap<String, String>>> {
+    let o = std::process::Command::new("lsblk")
+        .args(["-P", "-b", "-o", "NAME,PATH,FSTYPE,SIZE,LABEL,HOTPLUG,RM,TYPE,PARTTYPENAME,PKNAME"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    let txt = String::from_utf8_lossy(&o.stdout);
+    let mut rows = vec![];
+    for line in txt.lines() {
+        let mut m = HashMap::new();
+        let mut rest = line;
+        while let Some(eq) = rest.find("=\"") {
+            let key = rest[..eq].trim().to_string();
+            let after = &rest[eq + 2..];
+            let Some(end) = after.find('"') else { break };
+            m.insert(key, unescape_hex(&after[..end]));
+            rest = &after[end + 1..];
+        }
+        rows.push(m);
+    }
+    Some(rows)
+}
+
+/// Ổ đĩa và phân vùng: đã mount (/, /home, /run/media…) và chưa mount (phân vùng khác, USB).
+pub fn drives() -> Vec<Drive> {
+    let txt = fs::read_to_string("/proc/mounts").unwrap_or_default();
+    // thiết bị -> các điểm mount
+    let mut mounts: HashMap<String, Vec<String>> = HashMap::new();
     for line in txt.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         if f.len() < 3 || !f[0].starts_with("/dev/") {
             continue;
         }
-        let mount = f[1].replace("\\040", " ");
-        let ok_mount = mount == "/"
-            || mount.starts_with("/run/media/")
-            || mount.starts_with("/media/")
-            || mount.starts_with("/mnt/")
-            || mount == "/home";
-        if !ok_mount || !seen.insert(f[0].to_string()) {
+        let dev = fs::canonicalize(f[0]).map(|p| p.display().to_string()).unwrap_or_else(|_| f[0].to_string());
+        mounts.entry(dev).or_default().push(f[1].replace("\\040", " "));
+    }
+    let rank = |m: &str| -> Option<u8> {
+        if m == "/" {
+            Some(0)
+        } else if m == "/home" {
+            Some(1)
+        } else if m.starts_with("/run/media/") || m.starts_with("/media/") {
+            Some(2)
+        } else if m.starts_with("/mnt/") || m == "/mnt" {
+            Some(3)
+        } else {
+            None
+        }
+    };
+    let Some(rows) = lsblk_rows() else { return vec![] };
+    let mut out = Vec::new();
+    for r in rows {
+        let g = |k: &str| r.get(k).cloned().unwrap_or_default();
+        let (dev, fstype, typ, ptype) = (g("PATH"), g("FSTYPE"), g("TYPE"), g("PARTTYPENAME"));
+        if fstype.is_empty() || matches!(fstype.as_str(), "swap" | "crypto_LUKS" | "LVM2_member" | "linux_raid_member" | "squashfs") {
             continue;
         }
-        let (total, free) = statvfs(&mount).unwrap_or((0, 0));
-        let label = if mount == "/" {
-            tr!("place.system_drive")
-        } else {
-            Path::new(&mount).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or(mount.clone())
+        if typ == "loop" || typ == "rom" && fstype.is_empty() || dev.contains("zram") {
+            continue;
+        }
+        let pl = ptype.to_lowercase();
+        if pl.contains("efi") || pl.contains("reserved") || pl.contains("recovery") || pl.contains("bios boot") {
+            continue;
+        }
+        let ms = mounts.get(&dev).cloned().unwrap_or_default();
+        let best = ms.iter().filter_map(|m| rank(m).map(|k| (k, m))).min_by_key(|(k, _)| *k).map(|(_, m)| m.clone());
+        if !ms.is_empty() && best.is_none() {
+            // chỉ mount ở chỗ của hệ thống (/boot, /var…): không hiện
+            continue;
+        }
+        let removable = g("HOTPLUG") == "1" || g("RM") == "1";
+        let size: u64 = g("SIZE").parse().unwrap_or(0);
+        let (mount, mounted) = match &best {
+            Some(m) => (PathBuf::from(m), true),
+            None => (PathBuf::new(), false),
         };
+        let (total, free) = if mounted { statvfs(&mount.display().to_string()).unwrap_or((size, 0)) } else { (size, 0) };
+        let label = if mount == Path::new("/") {
+            tr!("place.system_drive")
+        } else if !g("LABEL").is_empty() {
+            g("LABEL")
+        } else if mounted && rank(&mount.display().to_string()) == Some(1) {
+            "home".into()
+        } else {
+            tr!("place.volume", size = human_size(size))
+        };
+        let pk = g("PKNAME");
         out.push(Drive {
-            device: f[0].into(),
-            mount: mount.into(),
-            fstype: f[2].into(),
+            disk: if pk.is_empty() { dev.clone() } else { format!("/dev/{pk}") },
+            device: dev,
+            mount,
+            fstype,
             total,
             free,
             label,
+            mounted,
+            removable,
         });
     }
+    // Ổ hệ thống trước, rồi ổ trong máy, rồi USB
+    out.sort_by_key(|d| (!d.is_system(), d.removable, d.label.to_lowercase()));
     out
 }
 

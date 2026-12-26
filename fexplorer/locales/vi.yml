@@ -11,6 +11,8 @@ menu:
   help: _Trợ giúp
   language: Ngôn ngữ
 act:
+  unmount: Tháo ổ
+  eject: Đẩy ra
   restore: Khôi phục
   empty_trash: Dọn sạch thùng rác
   pin: Ghim vào menu trái
@@ -71,6 +73,8 @@ sort:
   type: Loại
   size: Kích thước
 place:
+  not_mounted: Chưa mount
+  drive_unmounted: "%{total}  ·  %{fs}  ·  chưa mount — bấm để mở"
   home: Thư mục nhà
   desktop: Màn hình nền
   documents: Tài liệu
@@ -81,11 +85,14 @@ place:
   this_pc: Máy tính này
   trash: Thùng rác
   system_drive: Ổ hệ thống
+  volume: "Ổ %{size}"
   folders: Thư mục
   devices: Thiết bị và ổ đĩa
   drive_info: "%{free} trống / %{total}  ·  %{fs}  ·  %{dev}"
   search_in: "Tìm trong %{name}"
 status:
+  mounting: "Đang mount %{name}…"
+  unmounted: "Có thể rút %{name} ra an toàn"
   restored: "Đã khôi phục %{n} mục"
   items: "%{n} mục"
   selected: "Đã chọn %{n} mục"
@@ -106,6 +113,8 @@ status:
   menu_x11: "Global menu: đã gắn (X11)"
   menu_pending: "Global menu: chưa gắn"
 err:
+  mount: "Không mount được: %{e}"
+  unmount: "Không tháo được: %{e}"
   launch: "Không khởi chạy được %{app}: %{e}"
   title: Có lỗi xảy ra
   self_copy: "Không thể chép \"%{name}\" vào chính nó"
