@@ -211,6 +211,10 @@ pub struct App {
     dnd_hover: Option<egui::Pos2>,
     /// Thư mục có thể thả vào, thu thập từ khung hình trước: (vùng, đường dẫn).
     drop_targets: Vec<(Rect, PathBuf)>,
+    /// Ô các mục đang hiện (khung hình này), để kéo khung chọn: (vùng, vị trí trong danh sách).
+    item_rects: Vec<(Rect, usize)>,
+    /// Đang kéo khung chọn: (điểm bắt đầu, các mục đã chọn sẵn khi giữ Ctrl/Shift).
+    marquee: Option<(egui::Pos2, HashSet<PathBuf>)>,
     open_with: Option<OwReq>,
     chooser: Option<Chooser>,
 }
@@ -261,6 +265,21 @@ fn save_start_this_pc(v: bool) {
     }
 }
 
+const CONFIG_PREVIEW: &str = "fexplorer/preview";
+
+/// Panel xem trước: tắt cho tới khi người dùng bật (Alt+P); nhớ lựa chọn.
+fn preview_saved() -> bool {
+    dirs::config_dir().and_then(|d| fs::read_to_string(d.join(CONFIG_PREVIEW)).ok()).is_some_and(|s| s.trim() == "on")
+}
+
+fn save_preview(on: bool) {
+    if let Some(d) = dirs::config_dir() {
+        let p = d.join(CONFIG_PREVIEW);
+        let _ = fs::create_dir_all(p.parent().unwrap());
+        let _ = fs::write(p, if on { "on" } else { "off" });
+    }
+}
+
 fn save_language(code: &str) {
     if let Some(d) = dirs::config_dir() {
         let p = d.join(CONFIG_LANG);
@@ -296,7 +315,7 @@ impl App {
             sort: SortKey::Name,
             desc: false,
             show_hidden: false,
-            show_preview: true,
+            show_preview: preview_saved(),
             quicklook: false,
             clipboard: None,
             rename: None,
@@ -327,6 +346,8 @@ impl App {
             ti: None,
             dnd_hover: None,
             drop_targets: vec![],
+            item_rects: vec![],
+            marquee: None,
             open_with: None,
             chooser: None,
         };
@@ -570,7 +591,10 @@ impl App {
             }
             ViewDetails => self.view = ViewMode::Details,
             ViewIcons => self.view = ViewMode::Icons,
-            TogglePreview => self.show_preview = !self.show_preview,
+            TogglePreview => {
+                self.show_preview = !self.show_preview;
+                save_preview(self.show_preview);
+            }
             ToggleHidden => {
                 self.show_hidden = !self.show_hidden;
                 self.reload_all();
@@ -1761,6 +1785,7 @@ impl App {
 
     fn content(&mut self, ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
         self.drop_targets.clear();
+        self.item_rects.clear();
         let loc = self.tab().loc.clone();
         if loc == Loc::ThisPc {
             self.this_pc(ui);
@@ -1775,7 +1800,9 @@ impl App {
             return;
         }
         // Vùng nền: bấm để bỏ chọn, chuột phải để mở menu nền. Tạo trước để các dòng nằm trên.
-        let bg = ui.interact(ui.max_rect(), Id::unique("content_bg"), Sense::click());
+        // Kéo trên vùng trống: khung chọn (bôi đen) nhiều mục, như Windows.
+        let area = ui.max_rect();
+        let bg = ui.interact(area, Id::unique("content_bg"), Sense::click_and_drag());
         let vis = self.tab().visible();
         let mut evs = vec![];
         if vis.is_empty() {
@@ -1793,8 +1820,46 @@ impl App {
         if bg.clicked() && evs.is_empty() {
             self.tab_mut().selected.clear();
         }
+        self.marquee_select(ui, &bg, area);
         bg.context_menu(|ui| bg_menu(ui, out, st));
         self.apply_row_events(evs);
+    }
+
+    /// Khung chọn khi kéo chuột trên vùng trống: chọn mọi mục chạm vào khung (giữ Ctrl/Shift
+    /// để thêm vào những mục đã chọn).
+    fn marquee_select(&mut self, ui: &Ui, bg: &egui::Response, area: Rect) {
+        if bg.drag_started_by(egui::PointerButton::Primary) {
+            let start = ui.input(|i| i.pointer.press_origin()).unwrap_or_default();
+            let m = ui.input(|i| i.modifiers);
+            let base = if m.command || m.shift { self.tab().selected.clone() } else { HashSet::new() };
+            self.marquee = Some((start, base));
+            self.rename = None;
+        }
+        let Some((start, base)) = &self.marquee else { return };
+        if !bg.dragged() {
+            self.marquee = None;
+            return;
+        }
+        let Some(now) = ui.input(|i| i.pointer.interact_pos()) else { return };
+        let r = Rect::from_two_pos(*start, now).intersect(area);
+        let hit: Vec<usize> = self.item_rects.iter().filter(|(ir, _)| ir.intersects(r)).map(|(_, p)| *p).collect();
+        let mut sel = base.clone();
+        let t = self.tab_mut();
+        let vis = t.visible();
+        for &p in &hit {
+            if let Some(&i) = vis.get(p) {
+                sel.insert(t.entries[i].path.clone());
+            }
+        }
+        if let Some(&last) = hit.last() {
+            t.cursor = Some(last);
+            t.anchor = hit.first().copied();
+        }
+        t.selected = sel;
+        let accent = ui.visuals().selection.stroke.color;
+        let p = ui.painter().with_clip_rect(area);
+        p.rect_filled(r, 2.0, accent.gamma_multiply(0.18));
+        p.rect_stroke(r, 2.0, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
     }
 
     fn details(&mut self, ui: &mut Ui, vis: &[usize], evs: &mut Vec<RowEv>, out: &mut Vec<Action>) {
@@ -1802,6 +1867,7 @@ impl App {
         let rename = &mut self.rename;
         let (db, ow) = (&self.apps, &mut self.open_with);
         let (targets, hover) = (&mut self.drop_targets, self.dnd_hover);
+        let rects = &mut self.item_rects;
         let (sort, desc) = (self.sort, self.desc);
         let scroll_to = t.scroll_to;
         // Cửa sổ hẹp: ẩn bớt cột (Kiểu trước, rồi Ngày sửa) để Tên và Kích thước luôn đọc được
@@ -1887,6 +1953,7 @@ impl App {
                         }
                     });
                     let resp = row.response();
+                    rects.push((resp.rect, pos));
                     if e.is_dir {
                         targets.push((resp.rect, e.path.clone()));
                         if hover.is_some_and(|h| resp.rect.contains(h)) {
@@ -1913,6 +1980,7 @@ impl App {
         let rename = &mut self.rename;
         let (db, ow) = (&self.apps, &mut self.open_with);
         let (targets, hover) = (&mut self.drop_targets, self.dnd_hover);
+        let rects = &mut self.item_rects;
         let tile = vec2(108.0, 118.0);
         let gap = 6.0;
         let cols = (((ui.available_width() + gap) / (tile.x + gap)).floor() as usize).max(1);
@@ -1929,6 +1997,7 @@ impl App {
                         if scroll_to == Some(pos) {
                             ui.scroll_to_rect(rect, None);
                         }
+                        rects.push((rect, pos));
                         if ui.is_rect_visible(rect) {
                             let selected = t.selected.contains(&e.path);
                             let p = ui.painter();
@@ -1939,15 +2008,24 @@ impl App {
                                 p.rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
                             }
                             let icon_rect = Rect::from_center_size(pos2(rect.center().x, rect.min.y + 42.0), vec2(64.0, 64.0));
-                            let thumb = e.kind == Kind::Image && e.size < 40 * 1024 * 1024;
-                            if thumb {
-                                let img = egui::Image::new(format!("file://{}", e.path.display()))
+                            let thumb = (e.kind == Kind::Image && e.size < 40 * 1024 * 1024) || e.kind == Kind::Video;
+                            // Thumbnail chưa có: hiện icon loại file (như Dolphin) chứ không hiện vòng xoay
+                            let img = thumb.then(|| {
+                                egui::Image::new(format!("file://{}", e.path.display()))
                                     .maintain_aspect_ratio(true)
                                     .fit_to_exact_size(icon_rect.size())
-                                    .corner_radius(3);
-                                img.paint_at(ui, icon_rect);
-                            } else {
-                                entry_icon(ui, icon_rect, e);
+                                    .corner_radius(3)
+                                    .show_loading_spinner(false)
+                            });
+                            let ready = img.as_ref().is_some_and(|i| matches!(i.load_for_size(ui.ctx(), icon_rect.size()), Ok(egui::load::TexturePoll::Ready { .. })));
+                            match img {
+                                Some(img) if ready => {
+                                    img.paint_at(ui, icon_rect);
+                                    if e.kind == Kind::Video {
+                                        play_badge(ui.painter(), icon_rect.center());
+                                    }
+                                }
+                                _ => entry_icon(ui, icon_rect, e),
                             }
                             let name_rect = Rect::from_min_max(pos2(rect.min.x + 4.0, rect.min.y + 78.0), pos2(rect.max.x - 4.0, rect.max.y - 2.0));
                             if let Some(rn) = rename.as_mut().filter(|rn| rn.path == e.path) {
@@ -2413,6 +2491,14 @@ fn entry_icon(ui: &Ui, r: Rect, e: &fsutil::Entry) {
     } else {
         icons::file(ui, r, e.kind, &e.ext);
     }
+}
+
+/// Nút "play" tròn mờ vẽ lên thumbnail video.
+fn play_badge(p: &egui::Painter, c: egui::Pos2) {
+    p.circle_filled(c, 13.0, Color32::from_black_alpha(140));
+    p.circle_stroke(c, 13.0, Stroke::new(1.0, Color32::from_white_alpha(150)));
+    let t = [pos2(c.x - 4.0, c.y - 6.5), pos2(c.x - 4.0, c.y + 6.5), pos2(c.x + 7.0, c.y)];
+    p.add(egui::Shape::convex_polygon(t.to_vec(), Color32::WHITE, Stroke::NONE));
 }
 
 /// Mở cửa sổ mới (tiến trình mới) tại vị trí cho trước.

@@ -94,6 +94,9 @@ fn load(path: &Path) -> Loaded {
         Content::Office(office::start(path, &ext))
     } else if docrender::supported(&ext) {
         Content::Doc(docrender::start(path))
+    } else if kind == Kind::Video {
+        // một khung hình của video (w11ui::imgload, ffmpegthumbnailer)
+        Content::Image { dims: None }
     } else if kind == Kind::Image {
         let dims = if ext == "svg" { None } else { image::image_dimensions(path).ok() };
         Content::Image { dims }
@@ -180,12 +183,15 @@ impl Previewer {
         match &cur.content {
             Content::Image { .. } => {
                 let uri = format!("file://{}", cur.path.display());
-                ui.add(
-                    egui::Image::new(uri)
-                        .max_size(size)
-                        .maintain_aspect_ratio(true)
-                        .corner_radius(6),
-                );
+                let img = egui::Image::new(uri).max_size(size).maintain_aspect_ratio(true).corner_radius(6).show_loading_spinner(false);
+                if matches!(img.load_for_size(ui.ctx(), size), Ok(egui::load::TexturePoll::Ready { .. })) {
+                    ui.add(img);
+                } else {
+                    // chưa nạp xong: icon loại file thay cho vòng xoay
+                    let sz = if compact { 112.0 } else { 180.0 };
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(sz, sz), egui::Sense::hover());
+                    w11ui::icons::file(ui, r, cur.kind, &fsutil::ext_of(&cur.path));
+                }
             }
             Content::Text { text, lang, truncated } => {
                 let frame = egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color);
