@@ -3,6 +3,12 @@
 Windows 11 style File Explorer for Linux (KDE Plasma first, Wayland), built on
 [w11ui](https://github.com/xhkzeroone/w11ui) + egui.
 
+![fexplorer: tabs, Quick access and the preview pane](docs/screenshots/docs.png)
+
+| This PC | Large icons with image previews | Quick Look (Space) |
+|---|---|---|
+| ![This PC](docs/screenshots/thispc.png) | ![Large icons](docs/screenshots/pics.png) | ![Quick Look](docs/screenshots/ql.png) |
+
 - Tabs in the title bar, dragged between windows like Chrome; drawn window frame that follows
   the KDE decoration, accent colour and system settings live.
 - Pinned folders (Quick access) shared by every window, This PC, breadcrumb address bar, search.
