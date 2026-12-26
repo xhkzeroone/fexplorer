@@ -74,7 +74,6 @@ sort:
   size: Size
 place:
   not_mounted: Not mounted
-  drive_unmounted: "%{total}  ·  %{fs}  ·  not mounted — click to open"
   home: Home
   desktop: Desktop
   documents: Documents
@@ -88,7 +87,7 @@ place:
   volume: "%{size} Volume"
   folders: Folders
   devices: Devices and drives
-  drive_info: "%{free} free of %{total}  ·  %{fs}  ·  %{dev}"
+  drive_info: "%{free} free of %{total}"
   search_in: "Search %{name}"
 status:
   mounting: "Mounting %{name}…"

@@ -1992,7 +1992,7 @@ impl App {
                 ui.separator();
                 row(ui, Icon::Pc, &*tr!("place.this_pc"), Some(Loc::ThisPc), 0.0);
                 for d in &self.drives {
-                    let label = if d.mounted && d.is_system() { format!("{} ({})", d.label, d.mount.display()) } else { d.label.clone() };
+                    let label = d.label.clone();
                     let sel = d.mounted && cur == Loc::Dir(d.mount.clone());
                     let resp = icons::side_row_custom(ui, &label, sel, 14.0, false, |ui, r| drive_icon(ui, r, d));
                     let resp = resp.on_hover_text(if d.mounted { d.mount.display().to_string() } else { format!("{} · {}", d.device, tr!("place.not_mounted")) });
@@ -2362,8 +2362,9 @@ impl App {
                         let badge = Rect::from_center_size(fr.center() + vec2(0.0, 5.0), vec2(16.0, 16.0));
                         icons::paint(ui.painter(), badge, icon, Color32::from_rgb(0x7A, 0x52, 0x00));
                     }
-                    ui.painter().text(pos2(rect.min.x + 62.0, rect.center().y - 8.0), Align2::LEFT_CENTER, name, egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color());
-                    ui.painter().text(pos2(rect.min.x + 62.0, rect.center().y + 10.0), Align2::LEFT_CENTER, p.display().to_string(), egui::TextStyle::Small.resolve(ui.style()), ui.visuals().weak_text_color());
+                    // chỉ tên; đường dẫn để ở tooltip cho đỡ rối
+                    ui.painter().text(pos2(rect.min.x + 62.0, rect.center().y), Align2::LEFT_CENTER, name, egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color());
+                    let resp = resp.on_hover_text(p.display().to_string());
                     if resp.double_clicked() || resp.clicked() {
                         go = Some(Loc::Dir(p));
                     }
@@ -2382,18 +2383,25 @@ impl App {
                     let ir = Rect::from_center_size(pos2(rect.min.x + 30.0, rect.center().y), vec2(46.0, 46.0));
                     drive_icon(ui, ir, d);
                     let x = rect.min.x + 60.0;
-                    let title = if d.mounted { format!("{} ({})", d.label, d.mount.display()) } else { d.label.clone() };
-                    ui.painter().text(pos2(x, rect.min.y + 16.0), Align2::LEFT_CENTER, title, egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color());
+                    // Chi tiết kỹ thuật (thiết bị, định dạng, điểm mount) chỉ ở tooltip
+                    let tip = if d.mounted { format!("{}\n{} · {}", d.mount.display(), d.fstype, d.device) } else { format!("{} · {}", d.fstype, d.device) };
+                    let resp = resp.on_hover_text(tip);
+                    // ổ chưa mount, tên đã có dung lượng ("203 GB Volume"): chỉ một dòng tên
+                    let show_size = !d.mounted && !d.label.contains(&fsutil::human_size(d.total));
+                    let ty = if d.mounted { rect.min.y + 16.0 } else if show_size { rect.center().y - 9.0 } else { rect.center().y };
+                    ui.painter().text(pos2(x, ty), Align2::LEFT_CENTER, &d.label, egui::TextStyle::Body.resolve(ui.style()), ui.visuals().text_color());
                     resp.context_menu(|ui| drive_menu(ui, d, &req));
                     if !d.mounted {
                         // Chưa mount: không có dung lượng trống, bấm để mount
-                        ui.painter().text(
-                            pos2(x, rect.min.y + 42.0),
-                            Align2::LEFT_CENTER,
-                            tr!("place.drive_unmounted", total = fsutil::human_size(d.total), fs = d.fstype, dev = d.device),
-                            egui::TextStyle::Small.resolve(ui.style()),
-                            ui.visuals().weak_text_color(),
-                        );
+                        if show_size {
+                            ui.painter().text(
+                                pos2(x, rect.center().y + 10.0),
+                                Align2::LEFT_CENTER,
+                                fsutil::human_size(d.total),
+                                egui::TextStyle::Small.resolve(ui.style()),
+                                ui.visuals().weak_text_color(),
+                            );
+                        }
                         if resp.clicked() {
                             req.set(Some(DriveReq::Open { dev: d.device.clone(), new_tab: false }));
                         }
@@ -2407,7 +2415,7 @@ impl App {
                     ui.painter().text(
                         pos2(x, rect.min.y + 54.0),
                         Align2::LEFT_CENTER,
-                        tr!("place.drive_info", free = fsutil::human_size(d.free), total = fsutil::human_size(d.total), fs = d.fstype, dev = d.device),
+                        tr!("place.drive_info", free = fsutil::human_size(d.free), total = fsutil::human_size(d.total)),
                         egui::TextStyle::Small.resolve(ui.style()),
                         ui.visuals().weak_text_color(),
                     );

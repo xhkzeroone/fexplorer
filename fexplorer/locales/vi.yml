@@ -74,7 +74,6 @@ sort:
   size: Kích thước
 place:
   not_mounted: Chưa mount
-  drive_unmounted: "%{total}  ·  %{fs}  ·  chưa mount — bấm để mở"
   home: Thư mục nhà
   desktop: Màn hình nền
   documents: Tài liệu
@@ -88,7 +87,7 @@ place:
   volume: "Ổ %{size}"
   folders: Thư mục
   devices: Thiết bị và ổ đĩa
-  drive_info: "%{free} trống / %{total}  ·  %{fs}  ·  %{dev}"
+  drive_info: "Trống %{free} / %{total}"
   search_in: "Tìm trong %{name}"
 status:
   mounting: "Đang mount %{name}…"
