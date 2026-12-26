@@ -365,6 +365,7 @@ fn kind_label(cur: &Loaded) -> String {
         hidden: false,
         kind: cur.kind,
         ext: fsutil::ext_of(&cur.path),
+        depth: 0,
     };
     fsutil::type_label(&e)
 }

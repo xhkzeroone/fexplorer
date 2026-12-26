@@ -55,6 +55,7 @@ pub fn build(st: &MenuState) -> Vec<M<Action>> {
         vec![
             M::action(tr!("act.details"), ViewDetails).radio(st.view == ViewMode::Details).shortcut(&["Control", "1"]),
             M::action(tr!("act.large_icons"), ViewIcons).radio(st.view == ViewMode::Icons).shortcut(&["Control", "2"]),
+            M::action(tr!("act.tree"), ViewTree).radio(st.view == ViewMode::Tree).shortcut(&["Control", "3"]),
             M::separator(),
             M::submenu(tr!("act.sort_by"), sort).icon("view-sort"),
             M::separator(),

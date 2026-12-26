@@ -42,6 +42,7 @@ act:
   copy_path: Copy as path
   details: Details
   large_icons: Large icons
+  tree: Tree
   sort_by: Sort by
   ascending: Ascending
   descending: Descending

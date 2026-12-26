@@ -26,6 +26,8 @@ pub enum ViewMode {
     #[default]
     Details,
     Icons,
+    /// Như Chi tiết, thư mục mở rộng tại chỗ (như Dolphin)
+    Tree,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +59,7 @@ pub enum Action {
     // Xem
     ViewDetails,
     ViewIcons,
+    ViewTree,
     TogglePreview,
     ToggleHidden,
     QuickLook,

@@ -88,6 +88,8 @@ struct Tab {
     address: Option<String>,
     address_focus: bool,
     dir_mtime: Option<SystemTime>,
+    /// Thư mục đang mở rộng (chế độ cây)
+    expanded: HashSet<PathBuf>,
     scroll_to: Option<usize>,
 }
 
@@ -107,6 +109,7 @@ impl Tab {
             address: None,
             address_focus: false,
             dir_mtime: None,
+            expanded: HashSet::new(),
             scroll_to: None,
         }
     }
@@ -117,6 +120,12 @@ impl Tab {
             Loc::Dir(p) => match fsutil::list_dir(p, hidden) {
                 Ok(mut v) => {
                     fsutil::sort_entries(&mut v, sort, desc);
+                    if !self.expanded.is_empty() {
+                        v = expand_tree(v, &self.expanded, hidden, sort, desc);
+                        let shown: HashSet<&PathBuf> = v.iter().filter(|e| e.is_dir).map(|e| &e.path).collect();
+                        let keep: HashSet<PathBuf> = self.expanded.iter().filter(|p| shown.contains(p)).cloned().collect();
+                        self.expanded = keep;
+                    }
                     self.entries = v;
                     self.dir_mtime = fs::metadata(p).and_then(|m| m.modified()).ok();
                 }
@@ -213,6 +222,8 @@ pub struct App {
     drop_targets: Vec<(Rect, PathBuf)>,
     /// Ô các mục đang hiện (khung hình này), để kéo khung chọn: (vùng, vị trí trong danh sách).
     item_rects: Vec<(Rect, usize)>,
+    /// Thư mục cần mở/đóng trong chế độ cây (bấm mũi tên, phím ←/→)
+    toggle_expand: Option<PathBuf>,
     /// Đang kéo khung chọn: (điểm bắt đầu, các mục đã chọn sẵn khi giữ Ctrl/Shift).
     marquee: Option<(egui::Pos2, HashSet<PathBuf>)>,
     open_with: Option<OwReq>,
@@ -266,6 +277,48 @@ fn save_start_this_pc(v: bool) {
 }
 
 const CONFIG_PREVIEW: &str = "fexplorer/preview";
+const CONFIG_VIEW: &str = "fexplorer/view";
+
+fn view_saved() -> ViewMode {
+    match dirs::config_dir().and_then(|d| fs::read_to_string(d.join(CONFIG_VIEW)).ok()).as_deref().map(str::trim) {
+        Some("icons") => ViewMode::Icons,
+        Some("tree") => ViewMode::Tree,
+        _ => ViewMode::Details,
+    }
+}
+
+fn save_view(v: ViewMode) {
+    if let Some(d) = dirs::config_dir() {
+        let p = d.join(CONFIG_VIEW);
+        let _ = fs::create_dir_all(p.parent().unwrap());
+        let _ = fs::write(p, match v {
+            ViewMode::Details => "details",
+            ViewMode::Icons => "icons",
+            ViewMode::Tree => "tree",
+        });
+    }
+}
+
+/// Chèn con của các thư mục đang mở rộng ngay sau thư mục đó (đệ quy).
+fn expand_tree(top: Vec<Entry>, expanded: &HashSet<PathBuf>, hidden: bool, sort: SortKey, desc: bool) -> Vec<Entry> {
+    fn walk(v: Vec<Entry>, depth: u16, out: &mut Vec<Entry>, expanded: &HashSet<PathBuf>, hidden: bool, sort: SortKey, desc: bool) {
+        for mut e in v {
+            e.depth = depth;
+            let open = e.is_dir && depth < 32 && expanded.contains(&e.path);
+            let path = e.path.clone();
+            out.push(e);
+            if open {
+                if let Ok(mut kids) = fsutil::list_dir(&path, hidden) {
+                    fsutil::sort_entries(&mut kids, sort, desc);
+                    walk(kids, depth + 1, out, expanded, hidden, sort, desc);
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(top.len());
+    walk(top, 0, &mut out, expanded, hidden, sort, desc);
+    out
+}
 
 /// Panel xem trước: tắt cho tới khi người dùng bật (Alt+P); nhớ lựa chọn.
 fn preview_saved() -> bool {
@@ -311,7 +364,7 @@ impl App {
         let mut app = App {
             tabs: vec![Tab::new(start_loc)],
             active: 0,
-            view: ViewMode::Details,
+            view: view_saved(),
             sort: SortKey::Name,
             desc: false,
             show_hidden: false,
@@ -347,6 +400,7 @@ impl App {
             dnd_hover: None,
             drop_targets: vec![],
             item_rects: vec![],
+            toggle_expand: None,
             marquee: None,
             open_with: None,
             chooser: None,
@@ -399,6 +453,7 @@ impl App {
         t.anchor = None;
         t.cursor = None;
         t.address = None;
+        t.expanded.clear();
         self.rename = None;
         self.reload_tab(self.active);
         if self.tab().loc == Loc::ThisPc {
@@ -589,8 +644,25 @@ impl App {
                 ctx.copy_text(text);
                 self.set_status(ctx, tr!("status.path_copied"));
             }
-            ViewDetails => self.view = ViewMode::Details,
-            ViewIcons => self.view = ViewMode::Icons,
+            ViewDetails | ViewIcons | ViewTree => {
+                let v = match a {
+                    ViewIcons => ViewMode::Icons,
+                    ViewTree => ViewMode::Tree,
+                    _ => ViewMode::Details,
+                };
+                // Rời chế độ cây: thu gọn hết
+                if v != ViewMode::Tree && self.view == ViewMode::Tree {
+                    for i in 0..self.tabs.len() {
+                        if !self.tabs[i].expanded.is_empty() {
+                            self.tabs[i].expanded.clear();
+                            self.reload_tab(i);
+                        }
+                    }
+                }
+                self.view = v;
+                save_view(v);
+            }
+
             TogglePreview => {
                 self.show_preview = !self.show_preview;
                 save_preview(self.show_preview);
@@ -780,6 +852,7 @@ impl App {
             (cmd, Key::H, ToggleHidden),
             (cmd, Key::Num1, ViewDetails),
             (cmd, Key::Num2, ViewIcons),
+            (cmd, Key::Num3, ViewTree),
             (alt, Key::ArrowLeft, Back),
             (alt, Key::ArrowRight, Forward),
             (alt, Key::ArrowUp, Up),
@@ -802,6 +875,8 @@ impl App {
         let mut moves: Vec<(isize, bool)> = vec![];
         let mut home_end: Option<bool> = None;
         let mut esc = false;
+        let mut tree_jump: Option<usize> = None;
+        let mut toggle: Option<PathBuf> = None;
         ctx.input_mut(|i| {
             if modal_open {
                 return;
@@ -840,6 +915,26 @@ impl App {
             }
             if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
                 moves.push((-step, sh));
+            }
+            if self.view == ViewMode::Tree && !self.quicklook {
+                let t = &self.tabs[self.active];
+                let vis = t.visible();
+                if let Some(e) = t.cursor.and_then(|c| vis.get(c)).map(|&k| &t.entries[k]) {
+                    let open = t.expanded.contains(&e.path);
+                    if e.is_dir && !open && i.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                        toggle = Some(e.path.clone());
+                    }
+                    if i.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                        if e.is_dir && open {
+                            toggle = Some(e.path.clone());
+                        } else if e.depth > 0 {
+                            // về thư mục cha trong cây
+                            if let Some(pi) = e.path.parent().and_then(|par| vis.iter().position(|&j| t.entries[j].path == par)) {
+                                tree_jump = Some(pi);
+                            }
+                        }
+                    }
+                }
             }
             if self.view == ViewMode::Icons || self.quicklook {
                 if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
@@ -882,6 +977,12 @@ impl App {
         }
         if let Some(end) = home_end {
             self.move_cursor(if end { n - 1 } else { 0 }, false);
+        }
+        if let Some(p) = tree_jump {
+            self.move_cursor(p, false);
+        }
+        if toggle.is_some() {
+            self.toggle_expand = toggle;
         }
     }
 
@@ -1160,6 +1261,10 @@ fn view_sort_items(ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
         }
         if ctxmenu::check(ui, st.view == ViewMode::Details, &tr!("act.details")).clicked() {
             out.push(ViewDetails);
+            ui.close();
+        }
+        if ctxmenu::check(ui, st.view == ViewMode::Tree, &tr!("act.tree")).clicked() {
+            out.push(ViewTree);
             ui.close();
         }
     });
@@ -1588,12 +1693,20 @@ impl App {
                     ui.set_min_width(180.0);
                     sort_menu(ui, out, st);
                 });
-                let vi = if st.view == ViewMode::Icons { Icon::ViewIcons } else { Icon::ViewDetails };
+                let vi = match st.view {
+                    ViewMode::Icons => Icon::ViewIcons,
+                    ViewMode::Tree => Icon::ViewTree,
+                    ViewMode::Details => Icon::ViewDetails,
+                };
                 let r = icons::text_button(ui, vi, &*tr!("act.view"), true);
                 egui::Popup::menu(&r).show(|ui| {
                     ui.set_min_width(200.0);
                     if ui.radio(st.view == ViewMode::Details, &*tr!("act.details")).clicked() {
                         out.push(ViewDetails);
+                        ui.close();
+                    }
+                    if ui.radio(st.view == ViewMode::Tree, &*tr!("act.tree")).clicked() {
+                        out.push(ViewTree);
                         ui.close();
                     }
                     if ui.radio(st.view == ViewMode::Icons, &*tr!("act.large_icons")).clicked() {
@@ -1684,6 +1797,9 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if icons::button(ui, Icon::ViewIcons, &format!("{} (Ctrl+2)", tr!("act.large_icons")), self.view == ViewMode::Icons).clicked() {
                         out.push(Action::ViewIcons);
+                    }
+                    if icons::button(ui, Icon::ViewTree, &format!("{} (Ctrl+3)", tr!("act.tree")), self.view == ViewMode::Tree).clicked() {
+                        out.push(Action::ViewTree);
                     }
                     if icons::button(ui, Icon::ViewDetails, &format!("{} (Ctrl+1)", tr!("act.details")), self.view == ViewMode::Details).clicked() {
                         out.push(Action::ViewDetails);
@@ -1813,7 +1929,7 @@ impl App {
             });
         } else {
             match self.view {
-                ViewMode::Details => self.details(ui, &vis, &mut evs, out),
+                ViewMode::Details | ViewMode::Tree => self.details(ui, &vis, &mut evs, out),
                 ViewMode::Icons => self.icon_grid(ui, &vis, &mut evs, out),
             }
         }
@@ -1821,6 +1937,16 @@ impl App {
             self.tab_mut().selected.clear();
         }
         self.marquee_select(ui, &bg, area);
+        if let Some(p) = self.toggle_expand.take() {
+            let t = self.tab_mut();
+            if !t.expanded.remove(&p) {
+                // thu gọn cha thì thu gọn luôn các con bên trong
+                t.expanded.insert(p);
+            } else {
+                t.expanded.retain(|q| !q.starts_with(&p));
+            }
+            self.reload_tab(self.active);
+        }
         bg.context_menu(|ui| bg_menu(ui, out, st));
         self.apply_row_events(evs);
     }
@@ -1869,6 +1995,8 @@ impl App {
         let (targets, hover) = (&mut self.drop_targets, self.dnd_hover);
         let rects = &mut self.item_rects;
         let (sort, desc) = (self.sort, self.desc);
+        let tree = self.view == ViewMode::Tree;
+        let toggle = &mut self.toggle_expand;
         let scroll_to = t.scroll_to;
         // Cửa sổ hẹp: ẩn bớt cột (Kiểu trước, rồi Ngày sửa) để Tên và Kích thước luôn đọc được
         let avail = ui.available_width();
@@ -1919,6 +2047,25 @@ impl App {
                     let e = &t.entries[vis[pos]];
                     row.set_selected(t.selected.contains(&e.path));
                     row.col(|ui| {
+                        if tree {
+                            ui.add_space(e.depth as f32 * 18.0);
+                            let (r, resp) = ui.allocate_exact_size(vec2(16.0, 20.0), if e.is_dir { Sense::click() } else { Sense::hover() });
+                            if e.is_dir {
+                                let open = t.expanded.contains(&e.path);
+                                let col = if resp.hovered() { ui.visuals().strong_text_color() } else { ui.visuals().weak_text_color() };
+                                let c = r.center();
+                                let pts = if open {
+                                    vec![pos2(c.x - 4.0, c.y - 2.0), pos2(c.x, c.y + 2.0), pos2(c.x + 4.0, c.y - 2.0)]
+                                } else {
+                                    vec![pos2(c.x - 2.0, c.y - 4.0), pos2(c.x + 2.0, c.y), pos2(c.x - 2.0, c.y + 4.0)]
+                                };
+                                ui.painter().add(egui::Shape::line(pts, Stroke::new(1.5, col)));
+                                if resp.clicked() {
+                                    *toggle = Some(e.path.clone());
+                                }
+                            }
+                            ui.add_space(2.0);
+                        }
                         let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
                         entry_icon(ui, r, e);
                         if e.is_symlink {

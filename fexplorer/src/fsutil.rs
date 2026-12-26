@@ -22,6 +22,8 @@ pub struct Entry {
     pub hidden: bool,
     pub kind: Kind,
     pub ext: String,
+    /// Độ sâu trong chế độ xem dạng cây (0 = mục của thư mục đang mở)
+    pub depth: u16,
 }
 
 pub fn ext_of(path: &Path) -> String {
@@ -97,6 +99,7 @@ pub fn list_dir(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
             is_dir,
             is_symlink,
             hidden,
+            depth: 0,
         });
     }
     Ok(out)
