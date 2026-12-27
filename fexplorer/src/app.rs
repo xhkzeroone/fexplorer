@@ -228,6 +228,8 @@ enum RowEv {
 }
 
 pub struct App {
+    /// Ô đang chọn ở trang This PC ("dir:…" hoặc "dev:…"): bấm một lần chọn, bấm đúp mở
+    pc_sel: Option<String>,
     /// nhận thư mục từ lần chạy `fexplorer …` sau
     instance: Option<w11ui::instance::Instance>,
     tabs: Vec<Tab>,
@@ -446,6 +448,7 @@ impl App {
             }
         };
         let mut app = App {
+            pc_sel: None,
             instance,
             tabs: locs.into_iter().map(Tab::new).collect(),
             active: 0,
@@ -1957,6 +1960,8 @@ impl eframe::App for App {
         }
         if let Some(loc) = self.nav_to.take() {
             self.navigate(loc);
+            // vẽ ngay nơi mới: không thì phải đợi sự kiện chuột kế tiếp (trông như phải bấm hai lần)
+            ctx.request_repaint();
         }
 
         let st = self.menu_state();
@@ -2528,6 +2533,7 @@ impl App {
         let cur = self.tab().loc.clone();
         let go: std::cell::Cell<Option<Loc>> = std::cell::Cell::new(None);
         let drive_req_cell: std::cell::Cell<Option<DriveReq>> = std::cell::Cell::new(None);
+        let place_req: std::cell::Cell<Option<PlaceReq>> = std::cell::Cell::new(None);
         let mut new_tab: Option<Loc> = None;
         let mut unpin: Option<PathBuf> = None;
         egui::Panel::left("side")
@@ -2546,7 +2552,9 @@ impl App {
                                    loc: Option<Loc>,
                                    indent: f32| {
                             let Some(loc) = loc else { return };
-                            if icons::side_row(ui, icon, label, cur == loc, indent).clicked() {
+                            let resp = icons::side_row(ui, icon, label, cur == loc, indent);
+                            resp.context_menu(|ui| place_menu(ui, &loc, false, &place_req));
+                            if resp.clicked() {
                                 go.set(Some(loc));
                             }
                         };
@@ -2701,6 +2709,9 @@ impl App {
         }
         if let Some(r) = drive_req_cell.into_inner() {
             self.drive_req = Some(r);
+        }
+        if let Some(r) = place_req.into_inner() {
+            self.run_place_req(ui.ctx(), r);
         }
         if let Some(p) = unpin {
             crate::pins::unpin(&[p]);
@@ -3101,15 +3112,21 @@ impl App {
                                         .corner_radius(3)
                                         .show_loading_spinner(false)
                                 });
-                                let ready = img.as_ref().is_some_and(|i| {
-                                    matches!(
-                                        i.load_for_size(ui.ctx(), icon_rect.size()),
-                                        Ok(egui::load::TexturePoll::Ready { .. })
-                                    )
+                                // cỡ thật của ảnh, để vẽ đúng tỉ lệ (không kéo giãn thành ô vuông)
+                                let ready = img.as_ref().and_then(|i| {
+                                    match i.load_for_size(ui.ctx(), icon_rect.size()) {
+                                        Ok(egui::load::TexturePoll::Ready { texture }) => {
+                                            Some(texture.size)
+                                        }
+                                        _ => None,
+                                    }
                                 });
-                                match img {
-                                    Some(img) if ready => {
-                                        img.paint_at(ui, icon_rect);
+                                match (img, ready) {
+                                    (Some(img), Some(size)) => {
+                                        let k = (icon_rect.width() / size.x.max(1.0))
+                                            .min(icon_rect.height() / size.y.max(1.0));
+                                        let fit = Rect::from_center_size(icon_rect.center(), size * k);
+                                        img.paint_at(ui, fit);
                                         if e.kind == Kind::Video {
                                             play_badge(ui.painter(), icon_rect.center());
                                         }
@@ -3176,6 +3193,29 @@ impl App {
 
     fn this_pc(&mut self, ui: &mut Ui) {
         let mut go = None;
+        let preq: std::cell::Cell<Option<PlaceReq>> = std::cell::Cell::new(None);
+        // nền: chuột phải mở menu của This PC (tạo trước để các ô nằm trên)
+        let bg = ui.interact(ui.max_rect(), Id::unique("this_pc_bg"), Sense::click());
+        bg.context_menu(|ui| place_menu(ui, &Loc::ThisPc, true, &preq));
+        let mut sel = self.pc_sel.clone();
+        if bg.clicked() || bg.secondary_clicked() {
+            sel = None;
+        }
+        let tile_bg = |ui: &Ui, rect: Rect, selected: bool, hovered: bool| {
+            if selected {
+                ui.painter()
+                    .rect_filled(rect, 6.0, ui.visuals().selection.bg_fill);
+                ui.painter().rect_stroke(
+                    rect,
+                    6.0,
+                    Stroke::new(1.0, ui.visuals().selection.stroke.color.gamma_multiply(0.6)),
+                    egui::StrokeKind::Inside,
+                );
+            } else if hovered {
+                ui.painter()
+                    .rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
+            }
+        };
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -3202,23 +3242,19 @@ impl App {
                     for (icon, name, p) in folders {
                         let Some(p) = p else { continue };
                         let (rect, resp) =
-                            ui.allocate_exact_size(vec2(220.0, 60.0), Sense::click());
-                        if resp.hovered() {
-                            ui.painter().rect_filled(
-                                rect,
-                                6.0,
-                                ui.visuals().widgets.hovered.weak_bg_fill,
-                            );
-                        }
+                            ui.allocate_exact_size(vec2(240.0, 84.0), Sense::click());
+                        let key = format!("dir:{}", p.display());
+                        tile_bg(ui, rect, sel.as_ref() == Some(&key), resp.hovered());
+                        // cỡ icon như thư mục con ở chế độ Biểu tượng (64 px)
                         let fr = Rect::from_center_size(
-                            pos2(rect.min.x + 32.0, rect.center().y),
-                            vec2(42.0, 42.0),
+                            pos2(rect.min.x + 42.0, rect.center().y),
+                            vec2(64.0, 64.0),
                         );
                         if !icons::paint_theme(ui, fr, icons::theme_names(icon)) {
                             icons::paint_folder(ui.painter(), fr);
                             let badge = Rect::from_center_size(
-                                fr.center() + vec2(0.0, 5.0),
-                                vec2(16.0, 16.0),
+                                fr.center() + vec2(0.0, 7.0),
+                                vec2(24.0, 24.0),
                             );
                             icons::paint(
                                 ui.painter(),
@@ -3229,15 +3265,21 @@ impl App {
                         }
                         // chỉ tên; đường dẫn để ở tooltip cho đỡ rối
                         ui.painter().text(
-                            pos2(rect.min.x + 62.0, rect.center().y),
+                            pos2(rect.min.x + 84.0, rect.center().y),
                             Align2::LEFT_CENTER,
                             name,
                             egui::TextStyle::Body.resolve(ui.style()),
                             ui.visuals().text_color(),
                         );
                         let resp = resp.on_hover_text(p.display().to_string());
-                        if resp.double_clicked() || resp.clicked() {
-                            go = Some(Loc::Dir(p));
+                        let loc = Loc::Dir(p);
+                        resp.context_menu(|ui| place_menu(ui, &loc, false, &preq));
+                        // như trong thư mục: bấm một lần chọn, bấm đúp mới mở
+                        if resp.clicked() || resp.secondary_clicked() {
+                            sel = Some(key);
+                        }
+                        if resp.double_clicked() {
+                            go = Some(loc);
                         }
                     }
                 });
@@ -3248,20 +3290,18 @@ impl App {
                     let req = std::cell::Cell::new(None);
                     for d in &self.drives {
                         let (rect, resp) =
-                            ui.allocate_exact_size(vec2(300.0, 72.0), Sense::click());
-                        if resp.hovered() {
-                            ui.painter().rect_filled(
-                                rect,
-                                6.0,
-                                ui.visuals().widgets.hovered.weak_bg_fill,
-                            );
+                            ui.allocate_exact_size(vec2(320.0, 84.0), Sense::click());
+                        let key = format!("dev:{}", d.device);
+                        tile_bg(ui, rect, sel.as_ref() == Some(&key), resp.hovered());
+                        if resp.clicked() || resp.secondary_clicked() {
+                            sel = Some(key);
                         }
                         let ir = Rect::from_center_size(
-                            pos2(rect.min.x + 30.0, rect.center().y),
-                            vec2(46.0, 46.0),
+                            pos2(rect.min.x + 40.0, rect.center().y),
+                            vec2(60.0, 60.0),
                         );
                         drive_icon(ui, ir, d);
-                        let x = rect.min.x + 60.0;
+                        let x = rect.min.x + 80.0;
                         // Chi tiết kỹ thuật (thiết bị, định dạng, điểm mount) chỉ ở tooltip
                         let tip = if d.mounted {
                             format!("{}\n{} · {}", d.mount.display(), d.fstype, d.device)
@@ -3273,7 +3313,7 @@ impl App {
                         let show_size =
                             !d.mounted && !d.label.contains(&fsutil::human_size(d.total));
                         let ty = if d.mounted {
-                            rect.min.y + 16.0
+                            rect.min.y + 20.0
                         } else if show_size {
                             rect.center().y - 9.0
                         } else {
@@ -3298,7 +3338,7 @@ impl App {
                                     ui.visuals().weak_text_color(),
                                 );
                             }
-                            if resp.clicked() {
+                            if resp.double_clicked() {
                                 req.set(Some(DriveReq::Open {
                                     dev: d.device.clone(),
                                     new_tab: false,
@@ -3312,7 +3352,7 @@ impl App {
                             0.0
                         };
                         let bar = Rect::from_min_size(
-                            pos2(x, rect.min.y + 32.0),
+                            pos2(x, rect.min.y + 36.0),
                             vec2(rect.max.x - x - 12.0, 8.0),
                         );
                         ui.painter()
@@ -3328,7 +3368,7 @@ impl App {
                             fill,
                         );
                         ui.painter().text(
-                            pos2(x, rect.min.y + 54.0),
+                            pos2(x, rect.min.y + 60.0),
                             Align2::LEFT_CENTER,
                             tr!(
                                 "place.drive_info",
@@ -3338,7 +3378,7 @@ impl App {
                             egui::TextStyle::Small.resolve(ui.style()),
                             ui.visuals().weak_text_color(),
                         );
-                        if resp.clicked() {
+                        if resp.double_clicked() {
                             go = Some(Loc::Dir(d.mount.clone()));
                         }
                     }
@@ -3347,10 +3387,49 @@ impl App {
                     }
                 });
             });
+        if go.is_some() {
+            sel = None;
+        }
+        self.pc_sel = sel;
         if let Some(l) = go {
             self.nav_to = Some(l);
         }
+        if let Some(r) = preq.into_inner() {
+            self.run_place_req(ui.ctx(), r);
+        }
         self.run_drive_req(ui.ctx());
+    }
+
+    fn run_place_req(&mut self, ctx: &egui::Context, r: PlaceReq) {
+        match r {
+            PlaceReq::Open(l) => self.nav_to = Some(l),
+            PlaceReq::NewTab(l) => {
+                let mut t = Tab::new(l);
+                self.reload_tab_of(&mut t);
+                self.tabs.insert(self.active + 1, t);
+                self.active += 1;
+                if self.tab().loc == Loc::ThisPc {
+                    self.drives = fsutil::drives();
+                }
+            }
+            PlaceReq::Terminal(p) => fsutil::open_terminal(&p),
+            PlaceReq::CopyPath(p) => {
+                ctx.copy_text(p.display().to_string());
+                self.set_status(ctx, tr!("status.path_copied"));
+            }
+            PlaceReq::Properties(p) => {
+                if !self.stats.contains_key(&p) {
+                    let q = p.clone();
+                    self.spawn_job(ctx, move || JobMsg::Stats {
+                        stats: fsutil::dir_stats(&q),
+                        path: q,
+                    });
+                }
+                self.properties = Some(p);
+            }
+            PlaceReq::Refresh => self.drives = fsutil::drives(),
+        }
+        ctx.request_repaint();
     }
 
     fn run_drive_req(&mut self, ctx: &egui::Context) {
@@ -3903,6 +3982,52 @@ fn entry_icon(ui: &Ui, r: Rect, e: &fsutil::Entry) {
         }
     } else {
         icons::file(ui, r, e.kind, &e.ext);
+    }
+}
+
+/// Việc chọn trong menu chuột phải của một địa điểm (This PC, thư mục ở trang This PC,
+/// mục cố định ở menu trái)
+enum PlaceReq {
+    Open(Loc),
+    NewTab(Loc),
+    Terminal(PathBuf),
+    CopyPath(PathBuf),
+    Properties(PathBuf),
+    /// Đọc lại danh sách ổ đĩa
+    Refresh,
+}
+
+/// Menu chuột phải của một địa điểm. `refresh`: thêm "Làm mới" (nền trang This PC).
+fn place_menu(ui: &mut Ui, loc: &Loc, refresh: bool, req: &std::cell::Cell<Option<PlaceReq>>) {
+    ctxmenu::begin(ui);
+    let pick = |ui: &mut Ui, r: PlaceReq| {
+        req.set(Some(r));
+        ui.close();
+    };
+    if ctxmenu::item(ui, Some(Icon::Open), &tr!("act.open"), "", true).clicked() {
+        pick(ui, PlaceReq::Open(loc.clone()));
+    }
+    if ctxmenu::item(ui, Some(Icon::NewTab), &tr!("act.open_new_tab"), "", true).clicked() {
+        pick(ui, PlaceReq::NewTab(loc.clone()));
+    }
+    if let Some(d) = loc.dir() {
+        let d = d.to_path_buf();
+        if ctxmenu::item(ui, Some(Icon::Terminal), &tr!("act.open_terminal"), "", true).clicked() {
+            pick(ui, PlaceReq::Terminal(d.clone()));
+        }
+        if ctxmenu::item(ui, Some(Icon::Link), &tr!("act.copy_path"), "", true).clicked() {
+            pick(ui, PlaceReq::CopyPath(d.clone()));
+        }
+        ctxmenu::separator(ui);
+        if ctxmenu::item(ui, Some(Icon::Info), &tr!("act.properties"), "", true).clicked() {
+            pick(ui, PlaceReq::Properties(d));
+        }
+    }
+    if refresh {
+        ctxmenu::separator(ui);
+        if ctxmenu::item(ui, Some(Icon::Refresh), &tr!("act.refresh"), "F5", true).clicked() {
+            pick(ui, PlaceReq::Refresh);
+        }
     }
 }
 
