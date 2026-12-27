@@ -38,15 +38,15 @@ pub fn kind_of(ext: &str, is_dir: bool, mode: u32) -> Kind {
         return Kind::Folder;
     }
     match ext {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "tif" | "tiff" | "avif"
-        | "heic" => Kind::Image,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" | "tif" | "tiff"
+        | "avif" | "heic" => Kind::Image,
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "wmv" | "flv" | "m4v" => Kind::Video,
         "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac" | "wma" => Kind::Audio,
         "txt" | "md" | "log" | "ini" | "cfg" | "conf" | "csv" | "nfo" | "rst" => Kind::Text,
         "rs" | "c" | "h" | "cpp" | "hpp" | "cc" | "py" | "js" | "ts" | "tsx" | "jsx" | "json"
         | "toml" | "yaml" | "yml" | "sh" | "bash" | "zsh" | "fish" | "html" | "css" | "scss"
-        | "xml" | "java" | "kt" | "go" | "rb" | "php" | "lua" | "sql" | "cs" | "swift"
-        | "zig" | "nix" | "vue" | "svelte" => Kind::Code,
+        | "xml" | "java" | "kt" | "go" | "rb" | "php" | "lua" | "sql" | "cs" | "swift" | "zig"
+        | "nix" | "vue" | "svelte" => Kind::Code,
         "zip" | "tar" | "gz" | "xz" | "zst" | "bz2" | "7z" | "rar" | "tgz" | "deb" | "rpm"
         | "pkg" | "iso" => Kind::Archive,
         "pdf" => Kind::Pdf,
@@ -63,8 +63,10 @@ pub fn type_label(e: &Entry) -> String {
         return tr!("type.folder");
     }
     let key = match e.ext.as_str() {
-        "txt" | "md" | "pdf" | "png" | "gif" | "svg" | "webp" | "zip" | "mp3" | "mp4" | "mkv" | "rs" | "py"
-        | "js" | "json" | "toml" | "sh" | "html" | "desktop" => format!("type.{}", e.ext),
+        "txt" | "md" | "pdf" | "png" | "gif" | "svg" | "webp" | "zip" | "mp3" | "mp4" | "mkv"
+        | "rs" | "py" | "js" | "json" | "toml" | "sh" | "html" | "desktop" => {
+            format!("type.{}", e.ext)
+        }
         "jpg" | "jpeg" => "type.jpg".into(),
         "" if e.kind == Kind::Executable => "type.app".into(),
         "" => "type.file".into(),
@@ -86,14 +88,22 @@ pub fn list_dir(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
         let lmeta = item.metadata().ok();
         let is_symlink = lmeta.as_ref().is_some_and(|m| m.file_type().is_symlink());
         // Theo symlink để biết đích là thư mục hay file
-        let meta = if is_symlink { fs::metadata(&path).ok() } else { lmeta };
+        let meta = if is_symlink {
+            fs::metadata(&path).ok()
+        } else {
+            lmeta
+        };
         let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
         let mode = meta.as_ref().map(|m| m.permissions().mode()).unwrap_or(0);
         let ext = if is_dir { String::new() } else { ext_of(&path) };
         out.push(Entry {
             kind: kind_of(&ext, is_dir, mode),
             ext,
-            size: if is_dir { 0 } else { meta.as_ref().map(|m| m.len()).unwrap_or(0) },
+            size: if is_dir {
+                0
+            } else {
+                meta.as_ref().map(|m| m.len()).unwrap_or(0)
+            },
             modified: meta.as_ref().and_then(|m| m.modified().ok()),
             name,
             path,
@@ -170,12 +180,20 @@ pub fn human_size(bytes: u64) -> String {
         v /= 1024.0;
         i += 1;
     }
-    if v >= 100.0 { format!("{v:.0} {}", U[i]) } else { format!("{v:.1} {}", U[i]) }
+    if v >= 100.0 {
+        format!("{v:.0} {}", U[i])
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
 }
 
 pub fn fmt_time(t: Option<SystemTime>) -> String {
-    t.map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d/%m/%Y %H:%M").to_string())
-        .unwrap_or_default()
+    t.map(|t| {
+        chrono::DateTime::<chrono::Local>::from(t)
+            .format("%d/%m/%Y %H:%M")
+            .to_string()
+    })
+    .unwrap_or_default()
 }
 
 pub fn mode_string(mode: u32, is_dir: bool) -> String {
@@ -197,7 +215,9 @@ pub fn user_name(uid: u32) -> String {
         if pw.is_null() {
             return uid.to_string();
         }
-        std::ffi::CStr::from_ptr((*pw).pw_name).to_string_lossy().into_owned()
+        std::ffi::CStr::from_ptr((*pw).pw_name)
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -208,7 +228,9 @@ pub fn group_name(gid: u32) -> String {
         if gr.is_null() {
             return gid.to_string();
         }
-        std::ffi::CStr::from_ptr((*gr).gr_name).to_string_lossy().into_owned()
+        std::ffi::CStr::from_ptr((*gr).gr_name)
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -224,9 +246,10 @@ pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
     }
     let p = Path::new(name);
     let (stem, ext) = match (p.file_stem(), p.extension()) {
-        (Some(s), Some(e)) if !name.starts_with('.') || name.matches('.').count() > 1 => {
-            (s.to_string_lossy().to_string(), format!(".{}", e.to_string_lossy()))
-        }
+        (Some(s), Some(e)) if !name.starts_with('.') || name.matches('.').count() > 1 => (
+            s.to_string_lossy().to_string(),
+            format!(".{}", e.to_string_lossy()),
+        ),
         _ => (name.to_string(), String::new()),
     };
     for i in 1.. {
@@ -246,7 +269,11 @@ pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
 /// A name that does not exist yet: "New folder", "New folder (2)"...
 pub fn unique_new(dir: &Path, base: &str, ext: &str) -> PathBuf {
     for i in 1.. {
-        let n = if i == 1 { format!("{base}{ext}") } else { format!("{base} ({i}){ext}") };
+        let n = if i == 1 {
+            format!("{base}{ext}")
+        } else {
+            format!("{base} ({i}){ext}")
+        };
         let c = dir.join(n);
         if c.symlink_metadata().is_err() {
             return c;
@@ -290,7 +317,11 @@ pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 pub fn remove_permanently(p: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(p)?.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }?;
+    if fs::symlink_metadata(p)?.is_dir() {
+        fs::remove_dir_all(p)
+    } else {
+        fs::remove_file(p)
+    }?;
     // Mục trong thùng rác: xoá luôn file .trashinfo đi kèm
     if let Some(info) = trash_info_path(p) {
         let _ = fs::remove_file(info);
@@ -346,36 +377,53 @@ pub fn trash_origin(p: &Path) -> Option<(PathBuf, String)> {
     let mut date = String::new();
     for line in text.lines() {
         if let Some(v) = line.strip_prefix("Path=") {
-            path = Some(PathBuf::from(std::ffi::OsString::from_vec(percent_decode(v.trim()))));
+            path = Some(PathBuf::from(std::ffi::OsString::from_vec(percent_decode(
+                v.trim(),
+            ))));
         } else if let Some(v) = line.strip_prefix("DeletionDate=") {
             date = v.trim().replace('T', " ");
         }
     }
     let path = path?;
     // Path tương đối: tính từ thư mục gốc chứa thùng rác (với thùng rác trong HOME là "/")
-    let path = if path.is_absolute() { path } else { PathBuf::from("/").join(path) };
+    let path = if path.is_absolute() {
+        path
+    } else {
+        PathBuf::from("/").join(path)
+    };
     Some((path, date))
 }
 
 /// Khôi phục về vị trí gốc; trả về đường dẫn đã khôi phục.
 /// Chỗ cũ đã có file cùng tên thì thêm hậu tố " (2)", " (3)"…
 pub fn restore_from_trash(p: &Path) -> io::Result<PathBuf> {
-    let (orig, _) = trash_origin(p).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing .trashinfo"))?;
+    let (orig, _) = trash_origin(p)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing .trashinfo"))?;
     if let Some(parent) = orig.parent() {
         fs::create_dir_all(parent)?;
     }
     let mut dest = orig.clone();
     let mut k = 2;
     while fs::symlink_metadata(&dest).is_ok() {
-        let stem = orig.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let ext = orig.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let stem = orig
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let ext = orig
+            .extension()
+            .map(|e| format!(".{}", e.to_string_lossy()))
+            .unwrap_or_default();
         dest = orig.with_file_name(format!("{stem} ({k}){ext}"));
         k += 1;
     }
     if fs::rename(p, &dest).is_err() {
         // khác ổ đĩa: chép rồi xoá
         copy_recursive(p, &dest)?;
-        if fs::symlink_metadata(p)?.is_dir() { fs::remove_dir_all(p) } else { fs::remove_file(p) }?;
+        if fs::symlink_metadata(p)?.is_dir() {
+            fs::remove_dir_all(p)
+        } else {
+            fs::remove_file(p)
+        }?;
     }
     if let Some(info) = trash_info_path(p) {
         let _ = fs::remove_file(info);
@@ -385,7 +433,9 @@ pub fn restore_from_trash(p: &Path) -> io::Result<PathBuf> {
 
 /// Tất cả mục cấp đầu của thùng rác (kể cả ẩn).
 pub fn trash_items() -> Vec<PathBuf> {
-    fs::read_dir(trash_dir()).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+    fs::read_dir(trash_dir())
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default()
 }
 
 /// Tổng dung lượng + số file + số thư mục (đệ quy, không theo symlink).
@@ -428,7 +478,10 @@ pub struct Drive {
 impl Drive {
     /// Ổ của hệ thống (/, /home…): không cho tháo
     pub fn is_system(&self) -> bool {
-        self.mounted && !(self.mount.starts_with("/run/media") || self.mount.starts_with("/media") || self.mount.starts_with("/mnt"))
+        self.mounted
+            && !(self.mount.starts_with("/run/media")
+                || self.mount.starts_with("/media")
+                || self.mount.starts_with("/mnt"))
     }
 }
 
@@ -436,7 +489,10 @@ impl Drive {
 pub fn drives_signature() -> String {
     let mut s = fs::read_to_string("/proc/mounts").unwrap_or_default();
     if let Ok(rd) = fs::read_dir("/sys/class/block") {
-        let mut v: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut v: Vec<String> = rd
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
         v.sort();
         s.push_str(&v.join(","));
     }
@@ -464,7 +520,12 @@ fn unescape_hex(v: &str) -> String {
 
 fn lsblk_rows() -> Option<Vec<HashMap<String, String>>> {
     let o = std::process::Command::new("lsblk")
-        .args(["-P", "-b", "-o", "NAME,PATH,FSTYPE,SIZE,LABEL,HOTPLUG,RM,TYPE,PARTTYPENAME,PKNAME"])
+        .args([
+            "-P",
+            "-b",
+            "-o",
+            "NAME,PATH,FSTYPE,SIZE,LABEL,HOTPLUG,RM,TYPE,PARTTYPENAME,PKNAME",
+        ])
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
@@ -498,8 +559,13 @@ pub fn drives() -> Vec<Drive> {
         if f.len() < 3 || !f[0].starts_with("/dev/") {
             continue;
         }
-        let dev = fs::canonicalize(f[0]).map(|p| p.display().to_string()).unwrap_or_else(|_| f[0].to_string());
-        mounts.entry(dev).or_default().push(f[1].replace("\\040", " "));
+        let dev = fs::canonicalize(f[0])
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| f[0].to_string());
+        mounts
+            .entry(dev)
+            .or_default()
+            .push(f[1].replace("\\040", " "));
     }
     let rank = |m: &str| -> Option<u8> {
         if m == "/" {
@@ -514,23 +580,38 @@ pub fn drives() -> Vec<Drive> {
             None
         }
     };
-    let Some(rows) = lsblk_rows() else { return vec![] };
+    let Some(rows) = lsblk_rows() else {
+        return vec![];
+    };
     let mut out = Vec::new();
     for r in rows {
         let g = |k: &str| r.get(k).cloned().unwrap_or_default();
         let (dev, fstype, typ, ptype) = (g("PATH"), g("FSTYPE"), g("TYPE"), g("PARTTYPENAME"));
-        if fstype.is_empty() || matches!(fstype.as_str(), "swap" | "crypto_LUKS" | "LVM2_member" | "linux_raid_member" | "squashfs") {
+        if fstype.is_empty()
+            || matches!(
+                fstype.as_str(),
+                "swap" | "crypto_LUKS" | "LVM2_member" | "linux_raid_member" | "squashfs"
+            )
+        {
             continue;
         }
         if typ == "loop" || typ == "rom" && fstype.is_empty() || dev.contains("zram") {
             continue;
         }
         let pl = ptype.to_lowercase();
-        if pl.contains("efi") || pl.contains("reserved") || pl.contains("recovery") || pl.contains("bios boot") {
+        if pl.contains("efi")
+            || pl.contains("reserved")
+            || pl.contains("recovery")
+            || pl.contains("bios boot")
+        {
             continue;
         }
         let ms = mounts.get(&dev).cloned().unwrap_or_default();
-        let best = ms.iter().filter_map(|m| rank(m).map(|k| (k, m))).min_by_key(|(k, _)| *k).map(|(_, m)| m.clone());
+        let best = ms
+            .iter()
+            .filter_map(|m| rank(m).map(|k| (k, m)))
+            .min_by_key(|(k, _)| *k)
+            .map(|(_, m)| m.clone());
         if !ms.is_empty() && best.is_none() {
             // chỉ mount ở chỗ của hệ thống (/boot, /var…): không hiện
             continue;
@@ -541,7 +622,11 @@ pub fn drives() -> Vec<Drive> {
             Some(m) => (PathBuf::from(m), true),
             None => (PathBuf::new(), false),
         };
-        let (total, free) = if mounted { statvfs(&mount.display().to_string()).unwrap_or((size, 0)) } else { (size, 0) };
+        let (total, free) = if mounted {
+            statvfs(&mount.display().to_string()).unwrap_or((size, 0))
+        } else {
+            (size, 0)
+        };
         let label = if mount == Path::new("/") {
             tr!("place.system_drive")
         } else if !g("LABEL").is_empty() {
@@ -553,7 +638,11 @@ pub fn drives() -> Vec<Drive> {
         };
         let pk = g("PKNAME");
         out.push(Drive {
-            disk: if pk.is_empty() { dev.clone() } else { format!("/dev/{pk}") },
+            disk: if pk.is_empty() {
+                dev.clone()
+            } else {
+                format!("/dev/{pk}")
+            },
             device: dev,
             mount,
             fstype,
@@ -583,7 +672,9 @@ fn statvfs(p: &str) -> Option<(u64, u64)> {
 }
 
 pub fn trash_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from("~/.local/share")).join("Trash/files")
+    dirs::data_dir()
+        .unwrap_or_else(|| PathBuf::from("~/.local/share"))
+        .join("Trash/files")
 }
 
 pub fn expand_tilde(s: &str) -> PathBuf {
@@ -598,7 +689,18 @@ pub fn expand_tilde(s: &str) -> PathBuf {
 pub fn open_terminal(dir: &Path) {
     let candidates: Vec<String> = std::env::var("TERMINAL")
         .into_iter()
-        .chain(["konsole", "kitty", "alacritty", "foot", "wezterm", "gnome-terminal", "xterm"].map(String::from))
+        .chain(
+            [
+                "konsole",
+                "kitty",
+                "alacritty",
+                "foot",
+                "wezterm",
+                "gnome-terminal",
+                "xterm",
+            ]
+            .map(String::from),
+        )
         .collect();
     for t in candidates {
         let mut cmd = std::process::Command::new(&t);

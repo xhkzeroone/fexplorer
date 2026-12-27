@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use egui::text::LayoutJob;
-use egui::{pos2, vec2, Align, Color32, FontFamily, FontId, Galley, Rect, Stroke, TextFormat, Ui};
+use egui::{Align, Color32, FontFamily, FontId, Galley, Rect, Stroke, TextFormat, Ui, pos2, vec2};
 use quick_xml::events::{BytesStart, Event};
 
 // ---------------------------------------------------------------------------------------------
@@ -48,8 +48,15 @@ pub enum ParaKind {
 
 #[derive(Clone, Debug)]
 pub enum Block {
-    Para { runs: Vec<Run>, kind: ParaKind, align: Align },
-    Table { rows: Vec<Vec<Vec<Run>>>, header: bool },
+    Para {
+        runs: Vec<Run>,
+        kind: ParaKind,
+        align: Align,
+    },
+    Table {
+        rows: Vec<Vec<Vec<Run>>>,
+        header: bool,
+    },
     Code(String),
     Rule,
 }
@@ -124,17 +131,25 @@ const SHEET_COLS: usize = 40;
 const PAGE_CHARS: usize = 3200;
 const MD_CHARS: usize = 200_000;
 
-const ZIPS: &[&str] = &["zip", "jar", "war", "apk", "aar", "xpi", "cbz", "whl", "nupkg", "vsix", "ipa", "epub"];
+const ZIPS: &[&str] = &[
+    "zip", "jar", "war", "apk", "aar", "xpi", "cbz", "whl", "nupkg", "vsix", "ipa", "epub",
+];
 
 /// Đọc qua bsdtar.
-const LIBARCHIVE: &[&str] = &["7z", "rar", "txz", "tzst", "tbz", "tbz2", "cab", "deb", "rpm", "lzh", "cpio", "xar", "xz", "zst", "bz2"];
+const LIBARCHIVE: &[&str] = &[
+    "7z", "rar", "txz", "tzst", "tbz", "tbz2", "cab", "deb", "rpm", "lzh", "cpio", "xar", "xz",
+    "zst", "bz2",
+];
 
 /// Kích thước tối đa để đọc: file nén có mục lục (zip, 7z, rar…) 2 GB; còn tar nén
 /// (`.tar.gz/.xz/.zst/.bz2`) phải giải nén cả dòng mới liệt kê được nên chỉ 200 MB;
 /// tài liệu (Word/Excel/…, Markdown, CSV) 100 MB.
 fn too_heavy(path: &Path, ext: &str) -> bool {
     const MB: u64 = 1 << 20;
-    let limit = if matches!(ext, "gz" | "tgz" | "xz" | "txz" | "zst" | "tzst" | "bz2" | "tbz" | "tbz2") {
+    let limit = if matches!(
+        ext,
+        "gz" | "tgz" | "xz" | "txz" | "zst" | "tzst" | "bz2" | "tbz" | "tbz2"
+    ) {
         200 * MB
     } else if ZIPS.contains(&ext) || LIBARCHIVE.contains(&ext) || ext == "tar" {
         2048 * MB
@@ -150,19 +165,37 @@ pub fn supported_path(path: &Path, ext: &str) -> bool {
         return false;
     }
     if matches!(ext, "gz" | "xz" | "zst" | "bz2") {
-        let n = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        let n = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
         return n.ends_with(&format!(".tar.{ext}"));
     }
     supported(ext)
 }
 
 pub fn supported(ext: &str) -> bool {
-    ZIPS.contains(&ext) || LIBARCHIVE.contains(&ext) || matches!(ext, "tar" | "tgz" | "gz")
+    ZIPS.contains(&ext)
+        || LIBARCHIVE.contains(&ext)
+        || matches!(ext, "tar" | "tgz" | "gz")
         || matches!(
-        ext,
-        "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" | "csv" | "tsv" | "docx" | "docm" | "odt" | "pptx" | "pptm" | "odp" | "md"
-            | "markdown"
-    )
+            ext,
+            "xlsx"
+                | "xlsm"
+                | "xlsb"
+                | "xls"
+                | "ods"
+                | "csv"
+                | "tsv"
+                | "docx"
+                | "docm"
+                | "odt"
+                | "pptx"
+                | "pptm"
+                | "odp"
+                | "md"
+                | "markdown"
+        )
 }
 
 /// Đọc ở thread nền.
@@ -226,7 +259,10 @@ fn fmt_num(f: f64) -> String {
 
 /// Số sê-ri ngày của Excel -> chữ.
 fn fmt_excel_date(serial: f64) -> String {
-    let base = chrono::NaiveDate::from_ymd_opt(1899, 12, 30).unwrap().and_hms_opt(0, 0, 0).unwrap();
+    let base = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
     let dt = base + chrono::Duration::milliseconds((serial * 86_400_000.0).round() as i64);
     if serial < 1.0 {
         dt.format("%H:%M:%S").to_string()
@@ -244,7 +280,13 @@ fn finish_sheet(mut s: Sheet) -> Sheet {
     }
     s.widths = (0..ncols)
         .map(|c| {
-            let chars = s.rows.iter().take(100).map(|r| r[c].0.chars().count()).max().unwrap_or(0);
+            let chars = s
+                .rows
+                .iter()
+                .take(100)
+                .map(|r| r[c].0.chars().count())
+                .max()
+                .unwrap_or(0);
             (chars as f32 * 7.2 + 14.0).clamp(48.0, 260.0)
         })
         .collect();
@@ -252,10 +294,13 @@ fn finish_sheet(mut s: Sheet) -> Sheet {
 }
 
 fn read_workbook(path: &Path) -> Result<Sheet, String> {
-    use calamine::{open_workbook_auto, Data, Reader};
+    use calamine::{Data, Reader, open_workbook_auto};
     let mut wb = open_workbook_auto(path).map_err(|e| e.to_string())?;
     let names = wb.sheet_names();
-    let range = wb.worksheet_range_at(0).ok_or_else(|| tr!("preview.empty_sheet"))?.map_err(|e| e.to_string())?;
+    let range = wb
+        .worksheet_range_at(0)
+        .ok_or_else(|| tr!("preview.empty_sheet"))?
+        .map_err(|e| e.to_string())?;
     let (h, w) = range.get_size();
     let origin = range.start().unwrap_or((0, 0));
     let rows = range
@@ -275,12 +320,23 @@ fn read_workbook(path: &Path) -> Result<Sheet, String> {
                 .collect()
         })
         .collect();
-    Ok(finish_sheet(Sheet { names, rows, origin, total_rows: h, total_cols: w, widths: vec![] }))
+    Ok(finish_sheet(Sheet {
+        names,
+        rows,
+        origin,
+        total_rows: h,
+        total_cols: w,
+        widths: vec![],
+    }))
 }
 
 fn read_csv(path: &Path, sep: u8) -> Result<Sheet, String> {
     let mut buf = Vec::new();
-    std::fs::File::open(path).map_err(|e| e.to_string())?.take(4 << 20).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    std::fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(4 << 20)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&buf);
     let mut rows: Vec<Vec<(String, bool)>> = vec![];
     let (mut row, mut cell, mut quoted, mut total) = (vec![], String::new(), false, 0usize);
@@ -318,9 +374,19 @@ fn read_csv(path: &Path, sep: u8) -> Result<Sheet, String> {
         rows.push(row);
         total += 1;
     }
-    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
-    Ok(finish_sheet(Sheet { names: vec![name], rows, origin: (0, 0), total_rows: total, total_cols: cols, widths: vec![] }))
+    Ok(finish_sheet(Sheet {
+        names: vec![name],
+        rows,
+        origin: (0, 0),
+        total_rows: total,
+        total_cols: cols,
+        widths: vec![],
+    }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -332,21 +398,35 @@ fn finish_archive(raw: Vec<Entry>, truncated: bool) -> Archive {
     // Thêm các thư mục chỉ được ngầm định qua đường dẫn (zip hay bỏ qua)
     let mut map: std::collections::BTreeMap<String, Entry> = std::collections::BTreeMap::new();
     for e in raw {
-        let p = e.path.trim_start_matches("./").trim_end_matches('/').to_string();
+        let p = e
+            .path
+            .trim_start_matches("./")
+            .trim_end_matches('/')
+            .to_string();
         if p.is_empty() {
             continue;
         }
         let parts: Vec<&str> = p.split('/').collect();
         for i in 1..parts.len() {
             let d = parts[..i].join("/");
-            map.entry(d.clone()).or_insert(Entry { path: d, size: 0, dir: true });
+            map.entry(d.clone()).or_insert(Entry {
+                path: d,
+                size: 0,
+                dir: true,
+            });
         }
         map.insert(p.clone(), Entry { path: p, ..e });
     }
     let entries: Vec<Entry> = map.into_values().collect();
     let files = entries.iter().filter(|e| !e.dir).count();
     let unpacked = entries.iter().map(|e| e.size).sum();
-    Archive { dirs: entries.len() - files, files, unpacked, truncated, entries }
+    Archive {
+        dirs: entries.len() - files,
+        files,
+        unpacked,
+        truncated,
+        entries,
+    }
 }
 
 fn read_zip(path: &Path) -> Result<Archive, String> {
@@ -356,7 +436,11 @@ fn read_zip(path: &Path) -> Result<Archive, String> {
     let mut raw = vec![];
     for i in 0..n.min(ARCHIVE_ENTRIES) {
         if let Ok(e) = z.by_index_raw(i) {
-            raw.push(Entry { path: e.name().map(|n| n.into_owned()).unwrap_or_default(), size: e.size(), dir: e.is_dir() });
+            raw.push(Entry {
+                path: e.name().map(|n| n.into_owned()).unwrap_or_default(),
+                size: e.size(),
+                dir: e.is_dir(),
+            });
         }
     }
     Ok(finish_archive(raw, n > ARCHIVE_ENTRIES))
@@ -372,9 +456,16 @@ fn read_tar(r: impl Read) -> Result<Archive, String> {
             truncated = true;
             break;
         }
-        let path = e.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let path = e
+            .path()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let dir = e.header().entry_type().is_dir();
-        raw.push(Entry { path, size: e.header().size().unwrap_or(0), dir });
+        raw.push(Entry {
+            path,
+            size: e.header().size().unwrap_or(0),
+            dir,
+        });
     }
     Ok(finish_archive(raw, truncated))
 }
@@ -411,7 +502,10 @@ fn read_bsdtar(path: &Path) -> Result<Archive, String> {
         let mut rest = line.as_str();
         for _ in 0..8 {
             rest = rest.trim_start();
-            rest = rest.find(char::is_whitespace).map(|i| &rest[i..]).unwrap_or("");
+            rest = rest
+                .find(char::is_whitespace)
+                .map(|i| &rest[i..])
+                .unwrap_or("");
         }
         let mut name = rest.trim_start().to_string();
         if let Some(i) = name.find(" -> ") {
@@ -421,7 +515,11 @@ fn read_bsdtar(path: &Path) -> Result<Archive, String> {
             name.truncate(i);
         }
         let size = fields[3].parse().unwrap_or(0);
-        raw.push(Entry { path: name, size, dir: mode.starts_with('d') });
+        raw.push(Entry {
+            path: name,
+            size,
+            dir: mode.starts_with('d'),
+        });
     }
     if truncated {
         let _ = child.kill();
@@ -432,8 +530,18 @@ fn read_bsdtar(path: &Path) -> Result<Archive, String> {
         if let Some(mut e) = child.stderr.take() {
             let _ = e.read_to_string(&mut err);
         }
-        let msg = err.lines().last().unwrap_or("").trim().trim_start_matches("bsdtar: ").to_string();
-        return Err(if msg.is_empty() { tr!("preview.render_failed") } else { msg });
+        let msg = err
+            .lines()
+            .last()
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches("bsdtar: ")
+            .to_string();
+        return Err(if msg.is_empty() {
+            tr!("preview.render_failed")
+        } else {
+            msg
+        });
     }
     Ok(finish_archive(raw, truncated))
 }
@@ -454,7 +562,11 @@ fn zip_names(path: &Path) -> Vec<String> {
     std::fs::File::open(path)
         .ok()
         .and_then(|f| zip::ZipArchive::new(f).ok())
-        .map(|z| z.file_names().filter_map(|n| n.ok().map(|n| n.into_owned())).collect())
+        .map(|z| {
+            z.file_names()
+                .filter_map(|n| n.ok().map(|n| n.into_owned()))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -471,7 +583,10 @@ fn attrs(e: &BytesStart) -> HashMap<String, String> {
         .map(|a| {
             let k = a.key.local_name().as_ref().to_string();
             #[allow(deprecated)]
-            let v = a.unescape_value().map(|v| v.into_owned()).unwrap_or_default();
+            let v = a
+                .unescape_value()
+                .map(|v| v.into_owned())
+                .unwrap_or_default();
             (k, v)
         })
         .collect()
@@ -522,7 +637,10 @@ fn on(v: Option<&String>) -> bool {
 
 fn heading_of(style_name: &str) -> Option<ParaKind> {
     // ODF mã hoá dấu cách trong tên kiểu thành "_20_"
-    let n = style_name.to_ascii_lowercase().replace("_20_", "").replace([' ', '_'], "");
+    let n = style_name
+        .to_ascii_lowercase()
+        .replace("_20_", "")
+        .replace([' ', '_'], "");
     if n == "title" {
         return Some(ParaKind::Title);
     }
@@ -535,7 +653,9 @@ fn heading_of(style_name: &str) -> Option<ParaKind> {
     if n.contains("listparagraph") || n.contains("listbullet") || n.contains("listnumber") {
         return Some(ParaKind::Item(0, None));
     }
-    n.strip_prefix("heading").and_then(|d| d.parse::<u8>().ok()).map(|l| ParaKind::Heading(l.clamp(1, 6)))
+    n.strip_prefix("heading")
+        .and_then(|d| d.parse::<u8>().ok())
+        .map(|l| ParaKind::Heading(l.clamp(1, 6)))
 }
 
 /// Gom đoạn văn & bảng khi đọc Word/ODT.
@@ -567,7 +687,10 @@ impl Builder {
                 return;
             }
         }
-        self.runs.push(Run { text: t.to_string(), ..fmt.clone() });
+        self.runs.push(Run {
+            text: t.to_string(),
+            ..fmt.clone()
+        });
     }
 
     fn end_para(&mut self) {
@@ -578,7 +701,10 @@ impl Builder {
             // Trong ô bảng: nối các đoạn bằng xuống dòng
             if let Some(cell) = t.last_mut().and_then(|r| r.last_mut()) {
                 if !cell.is_empty() {
-                    cell.push(Run { text: "\n".into(), ..Default::default() });
+                    cell.push(Run {
+                        text: "\n".into(),
+                        ..Default::default()
+                    });
                 }
                 cell.extend(runs);
             }
@@ -602,14 +728,29 @@ impl Builder {
     }
     fn close_table(&mut self) {
         if let Some(rows) = self.tables.pop() {
-            if let Some(outer) = self.tables.last_mut().and_then(|t| t.last_mut()).and_then(|r| r.last_mut()) {
+            if let Some(outer) = self
+                .tables
+                .last_mut()
+                .and_then(|t| t.last_mut())
+                .and_then(|r| r.last_mut())
+            {
                 // Bảng lồng: dồn chữ vào ô ngoài
                 for row in rows {
-                    let line: String = row.iter().map(|c| c.iter().map(|r| r.text.as_str()).collect::<String>()).collect::<Vec<_>>().join(" | ");
-                    outer.push(Run { text: line + "\n", ..Default::default() });
+                    let line: String = row
+                        .iter()
+                        .map(|c| c.iter().map(|r| r.text.as_str()).collect::<String>())
+                        .collect::<Vec<_>>()
+                        .join(" | ");
+                    outer.push(Run {
+                        text: line + "\n",
+                        ..Default::default()
+                    });
                 }
             } else if !rows.is_empty() {
-                self.blocks.push(Block::Table { rows, header: false });
+                self.blocks.push(Block::Table {
+                    rows,
+                    header: false,
+                });
             }
         }
     }
@@ -623,7 +764,9 @@ impl Builder {
 
 fn docx_styles(path: &Path) -> HashMap<String, ParaKind> {
     let mut map = HashMap::new();
-    let Ok(xml) = zip_text(path, "word/styles.xml") else { return map };
+    let Ok(xml) = zip_text(path, "word/styles.xml") else {
+        return map;
+    };
     let mut id = None;
     walk(&xml, |x| {
         match x {
@@ -665,7 +808,9 @@ fn read_docx(path: &Path) -> Result<Page, String> {
                     let lvl = a.get("val").and_then(|v| v.parse().ok()).unwrap_or(0);
                     b.kind = Some(ParaKind::Item(lvl, None));
                 }
-                "numPr" if b.kind.is_none() || b.kind == Some(ParaKind::Normal) => b.kind = Some(ParaKind::Item(0, None)),
+                "numPr" if b.kind.is_none() || b.kind == Some(ParaKind::Normal) => {
+                    b.kind = Some(ParaKind::Item(0, None))
+                }
                 "jc" => {
                     b.align = match a.get("val").map(String::as_str) {
                         Some("center") => Some(Align::Center),
@@ -679,7 +824,12 @@ fn read_docx(path: &Path) -> Result<Page, String> {
                 "i" if in_rpr => fmt.italic = on(a.get("val")),
                 "u" if in_rpr => fmt.underline = on(a.get("val")),
                 "strike" | "dstrike" if in_rpr => fmt.strike = on(a.get("val")),
-                "sz" if in_rpr => fmt.size = a.get("val").and_then(|v| v.parse::<f32>().ok()).map(|h| h / 2.0),
+                "sz" if in_rpr => {
+                    fmt.size = a
+                        .get("val")
+                        .and_then(|v| v.parse::<f32>().ok())
+                        .map(|h| h / 2.0)
+                }
                 "t" => in_t = true,
                 "tab" if !in_rpr => b.text("\t", &fmt),
                 "br" => {
@@ -719,7 +869,11 @@ fn read_docx(path: &Path) -> Result<Page, String> {
         }
         true
     });
-    Ok(Page { blocks: b.blocks, truncated, paper: true })
+    Ok(Page {
+        blocks: b.blocks,
+        truncated,
+        paper: true,
+    })
 }
 
 // --- ODT
@@ -740,11 +894,20 @@ fn odt_auto_styles(xml: &str) -> (HashMap<String, Run>, HashMap<String, String>)
             X::Open(n, a) if n == "text-properties" => {
                 if let Some(c) = &cur {
                     let r = Run {
-                        bold: a.get("font-weight").is_some_and(|v| v == "bold" || v.parse::<u32>().is_ok_and(|w| w >= 600)),
-                        italic: a.get("font-style").is_some_and(|v| v == "italic" || v == "oblique"),
+                        bold: a.get("font-weight").is_some_and(|v| {
+                            v == "bold" || v.parse::<u32>().is_ok_and(|w| w >= 600)
+                        }),
+                        italic: a
+                            .get("font-style")
+                            .is_some_and(|v| v == "italic" || v == "oblique"),
                         underline: a.get("text-underline-style").is_some_and(|v| v != "none"),
-                        strike: a.get("text-line-through-style").is_some_and(|v| v != "none"),
-                        size: a.get("font-size").and_then(|v| v.strip_suffix("pt")).and_then(|v| v.parse().ok()),
+                        strike: a
+                            .get("text-line-through-style")
+                            .is_some_and(|v| v != "none"),
+                        size: a
+                            .get("font-size")
+                            .and_then(|v| v.strip_suffix("pt"))
+                            .and_then(|v| v.parse().ok()),
                         ..Default::default()
                     };
                     map.insert(c.clone(), r);
@@ -770,9 +933,17 @@ fn read_odt(path: &Path) -> Result<Page, String> {
             X::Open(n, a) => match n.as_str() {
                 "text" if !in_body => in_body = true,
                 "h" if in_body => {
-                    let l = a.get("outline-level").and_then(|v| v.parse().ok()).unwrap_or(1u8);
+                    let l = a
+                        .get("outline-level")
+                        .and_then(|v| v.parse().ok())
+                        .unwrap_or(1u8);
                     b.kind = Some(ParaKind::Heading(l.clamp(1, 6)));
-                    fmt_stack.push(a.get("style-name").and_then(|s| styles.get(s)).cloned().unwrap_or_default());
+                    fmt_stack.push(
+                        a.get("style-name")
+                            .and_then(|s| styles.get(s))
+                            .cloned()
+                            .unwrap_or_default(),
+                    );
                 }
                 "p" if in_body => {
                     let name = a.get("style-name").cloned().unwrap_or_default();
@@ -795,7 +966,10 @@ fn read_odt(path: &Path) -> Result<Page, String> {
                             size: s.size.or(base.size),
                             ..Default::default()
                         },
-                        None => Run { underline: base.underline || n == "a", ..base },
+                        None => Run {
+                            underline: base.underline || n == "a",
+                            ..base
+                        },
                     });
                 }
                 "list" => list_depth += 1,
@@ -804,7 +978,10 @@ fn read_odt(path: &Path) -> Result<Page, String> {
                 "line-break" => b.text("\n", &Run::default()),
                 "s" => {
                     let c = a.get("c").and_then(|v| v.parse().ok()).unwrap_or(1usize);
-                    b.text(&" ".repeat(c), &fmt_stack.last().cloned().unwrap_or_default());
+                    b.text(
+                        &" ".repeat(c),
+                        &fmt_stack.last().cloned().unwrap_or_default(),
+                    );
                 }
                 "soft-page-break" if b.chars > 40 && b.tables.is_empty() => {
                     truncated = true;
@@ -840,26 +1017,50 @@ fn read_odt(path: &Path) -> Result<Page, String> {
         }
         true
     });
-    Ok(Page { blocks: b.blocks, truncated, paper: true })
+    Ok(Page {
+        blocks: b.blocks,
+        truncated,
+        paper: true,
+    })
 }
 
 // --- PPTX / ODP
 
 fn read_pptx(path: &Path) -> Result<Slide, String> {
     let names = zip_names(path);
-    let slide_no = |n: &str| n.strip_prefix("ppt/slides/slide").and_then(|r| r.strip_suffix(".xml")).and_then(|d| d.parse::<u32>().ok());
-    let mut slides: Vec<(u32, &String)> = names.iter().filter_map(|n| slide_no(n).map(|i| (i, n))).collect();
+    let slide_no = |n: &str| {
+        n.strip_prefix("ppt/slides/slide")
+            .and_then(|r| r.strip_suffix(".xml"))
+            .and_then(|d| d.parse::<u32>().ok())
+    };
+    let mut slides: Vec<(u32, &String)> = names
+        .iter()
+        .filter_map(|n| slide_no(n).map(|i| (i, n)))
+        .collect();
     slides.sort();
-    let first = slides.first().ok_or_else(|| tr!("preview.render_failed"))?.1.clone();
+    let first = slides
+        .first()
+        .ok_or_else(|| tr!("preview.render_failed"))?
+        .1
+        .clone();
     let xml = zip_text(path, &first)?;
-    let mut s = Slide { count: slides.len(), ..Default::default() };
+    let mut s = Slide {
+        count: slides.len(),
+        ..Default::default()
+    };
     // Mỗi shape: (là tiêu đề, các đoạn)
-    let (mut is_title, mut para, mut lvl, mut bold, mut in_t, mut in_rpr) = (false, String::new(), 0u8, false, false, false);
+    let (mut is_title, mut para, mut lvl, mut bold, mut in_t, mut in_rpr) =
+        (false, String::new(), 0u8, false, false, false);
     walk(&xml, |x| {
         match x {
             X::Open(n, a) => match n.as_str() {
                 "sp" | "graphicFrame" => is_title = false,
-                "ph" => is_title = matches!(a.get("type").map(String::as_str), Some("title" | "ctrTitle")),
+                "ph" => {
+                    is_title = matches!(
+                        a.get("type").map(String::as_str),
+                        Some("title" | "ctrTitle")
+                    )
+                }
                 "p" => {
                     para.clear();
                     lvl = 0;
@@ -949,7 +1150,11 @@ fn read_odp(path: &Path) -> Result<Slide, String> {
 fn read_markdown(path: &Path) -> Result<Page, String> {
     use pulldown_cmark::{CodeBlockKind, Event as E, HeadingLevel, Options, Parser, Tag, TagEnd};
     let mut buf = Vec::new();
-    std::fs::File::open(path).map_err(|e| e.to_string())?.take(MD_CHARS as u64).read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    std::fs::File::open(path)
+        .map_err(|e| e.to_string())?
+        .take(MD_CHARS as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
     let src = String::from_utf8_lossy(&buf).into_owned();
     let opts = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
 
@@ -963,7 +1168,10 @@ fn read_markdown(path: &Path) -> Result<Page, String> {
     let mut table: Option<(Vec<Vec<Vec<Run>>>, bool)> = None;
     let mut in_head = false;
 
-    let flush = |runs: &mut Vec<Run>, kind: &mut ParaKind, blocks: &mut Vec<Block>, table: &mut Option<(Vec<Vec<Vec<Run>>>, bool)>| {
+    let flush = |runs: &mut Vec<Run>,
+                 kind: &mut ParaKind,
+                 blocks: &mut Vec<Block>,
+                 table: &mut Option<(Vec<Vec<Vec<Run>>>, bool)>| {
         if runs.is_empty() {
             return;
         }
@@ -974,7 +1182,11 @@ fn read_markdown(path: &Path) -> Result<Page, String> {
             }
             return;
         }
-        blocks.push(Block::Para { runs: r, kind: *kind, align: Align::Min });
+        blocks.push(Block::Para {
+            runs: r,
+            kind: *kind,
+            align: Align::Min,
+        });
     };
 
     for ev in Parser::new_ext(&src, opts) {
@@ -1033,7 +1245,11 @@ fn read_markdown(path: &Path) -> Result<Page, String> {
                 Tag::Strong => bold += 1,
                 Tag::Strikethrough => strike += 1,
                 Tag::Link { .. } => link += 1,
-                Tag::Image { .. } => runs.push(Run { text: "[".into(), italic: true, ..Default::default() }),
+                Tag::Image { .. } => runs.push(Run {
+                    text: "[".into(),
+                    italic: true,
+                    ..Default::default()
+                }),
                 Tag::Table(_) => {
                     flush(&mut runs, &mut kind, &mut blocks, &mut table);
                     table = Some((vec![], true));
@@ -1059,7 +1275,11 @@ fn read_markdown(path: &Path) -> Result<Page, String> {
             E::End(t) => match t {
                 TagEnd::Heading(_) | TagEnd::Paragraph => {
                     flush(&mut runs, &mut kind, &mut blocks, &mut table);
-                    kind = if !lists.is_empty() { ParaKind::Item(lists.len() as u8 - 1, None) } else { ParaKind::Normal };
+                    kind = if !lists.is_empty() {
+                        ParaKind::Item(lists.len() as u8 - 1, None)
+                    } else {
+                        ParaKind::Normal
+                    };
                     if matches!(t, TagEnd::Paragraph) && lists.is_empty() {
                         kind = ParaKind::Normal;
                     }
@@ -1086,7 +1306,11 @@ fn read_markdown(path: &Path) -> Result<Page, String> {
                 TagEnd::Strong => bold -= 1,
                 TagEnd::Strikethrough => strike -= 1,
                 TagEnd::Link => link -= 1,
-                TagEnd::Image => runs.push(Run { text: "]".into(), italic: true, ..Default::default() }),
+                TagEnd::Image => runs.push(Run {
+                    text: "]".into(),
+                    italic: true,
+                    ..Default::default()
+                }),
                 TagEnd::TableCell => flush(&mut runs, &mut kind, &mut blocks, &mut table),
                 TagEnd::TableHead => in_head = false,
                 TagEnd::Table => {
@@ -1112,25 +1336,47 @@ fn read_markdown(path: &Path) -> Result<Page, String> {
                     });
                 }
             }
-            E::Code(s) => runs.push(Run { text: s.into_string(), code: true, bold: bold > 0, ..Default::default() }),
-            E::SoftBreak => runs.push(Run { text: " ".into(), ..Default::default() }),
-            E::HardBreak => runs.push(Run { text: "\n".into(), ..Default::default() }),
+            E::Code(s) => runs.push(Run {
+                text: s.into_string(),
+                code: true,
+                bold: bold > 0,
+                ..Default::default()
+            }),
+            E::SoftBreak => runs.push(Run {
+                text: " ".into(),
+                ..Default::default()
+            }),
+            E::HardBreak => runs.push(Run {
+                text: "\n".into(),
+                ..Default::default()
+            }),
             E::Rule => {
                 flush(&mut runs, &mut kind, &mut blocks, &mut table);
                 blocks.push(Block::Rule);
             }
-            E::TaskListMarker(done) => runs.push(Run { text: if done { "☑ " } else { "☐ " }.into(), ..Default::default() }),
+            E::TaskListMarker(done) => runs.push(Run {
+                text: if done { "☑ " } else { "☐ " }.into(),
+                ..Default::default()
+            }),
             E::Html(s) | E::InlineHtml(s) => {
                 let t = s.trim();
                 if !t.is_empty() && !t.starts_with("<!--") {
-                    runs.push(Run { text: t.to_string(), code: true, ..Default::default() });
+                    runs.push(Run {
+                        text: t.to_string(),
+                        code: true,
+                        ..Default::default()
+                    });
                 }
             }
             _ => {}
         }
     }
     flush(&mut runs, &mut kind, &mut blocks, &mut table);
-    Ok(Page { blocks, truncated: buf.len() >= MD_CHARS, paper: false })
+    Ok(Page {
+        blocks,
+        truncated: buf.len() >= MD_CHARS,
+        paper: false,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1171,7 +1417,15 @@ fn palette(ui: &Ui, paper: bool) -> Palette {
     }
 }
 
-fn job_of(runs: &[Run], base: f32, scale: f32, color: Color32, force_bold: bool, pal: &Palette, wrap: f32) -> LayoutJob {
+fn job_of(
+    runs: &[Run],
+    base: f32,
+    scale: f32,
+    color: Color32,
+    force_bold: bool,
+    pal: &Palette,
+    wrap: f32,
+) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap;
     for r in runs {
@@ -1203,7 +1457,15 @@ fn job_of(runs: &[Run], base: f32, scale: f32, color: Color32, force_bold: bool,
     }
     if job.text.is_empty() {
         // Đoạn trống vẫn chiếm một dòng
-        job.append(" ", 0.0, TextFormat { font_id: FontId::proportional(base), color, ..Default::default() });
+        job.append(
+            " ",
+            0.0,
+            TextFormat {
+                font_id: FontId::proportional(base),
+                color,
+                ..Default::default()
+            },
+        );
     }
     job
 }
@@ -1218,7 +1480,11 @@ enum Shape2 {
 fn layout_page(ui: &Ui, page: &Page, width: f32, scale: f32) -> (Vec<Shape2>, f32) {
     let pal = palette(ui, page.paper);
     let painter = ui.painter();
-    let pad = if page.paper { 56.0 * scale } else { 18.0 * scale };
+    let pad = if page.paper {
+        56.0 * scale
+    } else {
+        18.0 * scale
+    };
     let inner = (width - pad * 2.0).max(40.0);
     let base = 14.0 * scale;
     let mut out = vec![];
@@ -1229,12 +1495,29 @@ fn layout_page(ui: &Ui, page: &Page, width: f32, scale: f32) -> (Vec<Shape2>, f3
             Block::Para { runs, kind, align } => {
                 let (size, bold, color, before, after, indent) = match kind {
                     ParaKind::Title => (base * 2.0, false, pal.text, 0.0, base * 0.6, 0.0),
-                    ParaKind::Heading(1) => (base * 1.65, true, pal.heading, base * 0.9, base * 0.35, 0.0),
-                    ParaKind::Heading(2) => (base * 1.35, true, pal.heading, base * 0.8, base * 0.3, 0.0),
-                    ParaKind::Heading(3) => (base * 1.18, true, pal.heading, base * 0.6, base * 0.25, 0.0),
-                    ParaKind::Heading(_) => (base * 1.05, true, pal.heading, base * 0.5, base * 0.2, 0.0),
-                    ParaKind::Item(l, _) => (base, false, pal.text, 0.0, base * 0.2, (*l as f32 + 1.0) * 20.0 * scale),
-                    ParaKind::Quote => (base, false, pal.weak, base * 0.2, base * 0.45, 16.0 * scale),
+                    ParaKind::Heading(1) => {
+                        (base * 1.65, true, pal.heading, base * 0.9, base * 0.35, 0.0)
+                    }
+                    ParaKind::Heading(2) => {
+                        (base * 1.35, true, pal.heading, base * 0.8, base * 0.3, 0.0)
+                    }
+                    ParaKind::Heading(3) => {
+                        (base * 1.18, true, pal.heading, base * 0.6, base * 0.25, 0.0)
+                    }
+                    ParaKind::Heading(_) => {
+                        (base * 1.05, true, pal.heading, base * 0.5, base * 0.2, 0.0)
+                    }
+                    ParaKind::Item(l, _) => (
+                        base,
+                        false,
+                        pal.text,
+                        0.0,
+                        base * 0.2,
+                        (*l as f32 + 1.0) * 20.0 * scale,
+                    ),
+                    ParaKind::Quote => {
+                        (base, false, pal.weak, base * 0.2, base * 0.45, 16.0 * scale)
+                    }
                     ParaKind::Normal => (base, false, pal.text, 0.0, base * 0.45, 0.0),
                 };
                 if y > pad {
@@ -1257,7 +1540,10 @@ fn layout_page(ui: &Ui, page: &Page, width: f32, scale: f32) -> (Vec<Shape2>, f3
                         None => ["•", "◦", "▪"][(*l as usize) % 3].to_string(),
                     };
                     let mg = painter.layout_no_wrap(marker, FontId::proportional(size), color);
-                    out.push(Shape2::Text(vec2(pad + indent - mg.size().x - 6.0 * scale, y), mg));
+                    out.push(Shape2::Text(
+                        vec2(pad + indent - mg.size().x - 6.0 * scale, y),
+                        mg,
+                    ));
                 }
                 if *kind == ParaKind::Quote {
                     out.push(Shape2::Fill(
@@ -1269,7 +1555,13 @@ fn layout_page(ui: &Ui, page: &Page, width: f32, scale: f32) -> (Vec<Shape2>, f3
                 out.push(Shape2::Text(vec2(x, y), g));
                 y += h + after;
                 if matches!(kind, ParaKind::Heading(1)) && !page.paper {
-                    out.push(Shape2::Line([pos2(pad, y - after * 0.5), pos2(pad + inner, y - after * 0.5)], Stroke::new(1.0, pal.line)));
+                    out.push(Shape2::Line(
+                        [
+                            pos2(pad, y - after * 0.5),
+                            pos2(pad + inner, y - after * 0.5),
+                        ],
+                        Stroke::new(1.0, pal.line),
+                    ));
                     y += base * 0.2;
                 }
             }
@@ -1277,7 +1569,15 @@ fn layout_page(ui: &Ui, page: &Page, width: f32, scale: f32) -> (Vec<Shape2>, f3
                 y += base * 0.2;
                 let mut job = LayoutJob::default();
                 job.wrap.max_width = inner - 20.0 * scale;
-                job.append(c, 0.0, TextFormat { font_id: FontId::monospace(base * 0.88), color: pal.text, ..Default::default() });
+                job.append(
+                    c,
+                    0.0,
+                    TextFormat {
+                        font_id: FontId::monospace(base * 0.88),
+                        color: pal.text,
+                        ..Default::default()
+                    },
+                );
                 let g = painter.layout_job(job);
                 let r = Rect::from_min_size(pos2(pad, y), vec2(inner, g.size().y + 20.0 * scale));
                 out.push(Shape2::Fill(r, pal.code_bg));
@@ -1286,7 +1586,10 @@ fn layout_page(ui: &Ui, page: &Page, width: f32, scale: f32) -> (Vec<Shape2>, f3
             }
             Block::Rule => {
                 y += base * 0.5;
-                out.push(Shape2::Line([pos2(pad, y), pos2(pad + inner, y)], Stroke::new(1.0, pal.line)));
+                out.push(Shape2::Line(
+                    [pos2(pad, y), pos2(pad + inner, y)],
+                    Stroke::new(1.0, pal.line),
+                ));
                 y += base * 0.8;
             }
             Block::Table { rows, header } => {
@@ -1304,12 +1607,23 @@ fn layout_page(ui: &Ui, page: &Page, width: f32, scale: f32) -> (Vec<Shape2>, f3
                     let gs: Vec<Arc<Galley>> = (0..ncols)
                         .map(|c| {
                             let runs = row.get(c).map(Vec::as_slice).unwrap_or(&[]);
-                            painter.layout_job(job_of(runs, base * 0.92, scale, pal.text, head, &pal, cw - cp * 2.0))
+                            painter.layout_job(job_of(
+                                runs,
+                                base * 0.92,
+                                scale,
+                                pal.text,
+                                head,
+                                &pal,
+                                cw - cp * 2.0,
+                            ))
                         })
                         .collect();
                     let h = gs.iter().map(|g| g.size().y).fold(0.0, f32::max) + cp * 2.0;
                     if head {
-                        out.push(Shape2::Fill(Rect::from_min_size(pos2(pad, y), vec2(inner, h)), pal.code_bg));
+                        out.push(Shape2::Fill(
+                            Rect::from_min_size(pos2(pad, y), vec2(inner, h)),
+                            pal.code_bg,
+                        ));
                     }
                     for (c, g) in gs.into_iter().enumerate() {
                         out.push(Shape2::Text(vec2(pad + c as f32 * cw + cp, y + cp), g));
@@ -1317,7 +1631,10 @@ fn layout_page(ui: &Ui, page: &Page, width: f32, scale: f32) -> (Vec<Shape2>, f3
                     y += h;
                     out.push(Shape2::Line([pos2(pad, y), pos2(pad + inner, y)], stroke));
                 }
-                out.push(Shape2::Line([pos2(pad, top), pos2(pad + inner, top)], stroke));
+                out.push(Shape2::Line(
+                    [pos2(pad, top), pos2(pad + inner, top)],
+                    stroke,
+                ));
                 for c in 0..=ncols {
                     let x = pad + c as f32 * cw;
                     out.push(Shape2::Line([pos2(x, top), pos2(x, y)], stroke));
@@ -1349,7 +1666,11 @@ fn paint(ui: &Ui, rect: Rect, shapes: Vec<Shape2>, fallback: Color32) {
 pub fn page_ui(ui: &mut Ui, page: &Page, max: egui::Vec2, compact: bool) {
     let pal = palette(ui, page.paper);
     let width = if page.paper { max.x.min(816.0) } else { max.x };
-    let scale = if compact { (width / 816.0).clamp(0.3, 1.0) } else { (width / 816.0).clamp(0.75, 1.0) };
+    let scale = if compact {
+        (width / 816.0).clamp(0.3, 1.0)
+    } else {
+        (width / 816.0).clamp(0.75, 1.0)
+    };
     let (shapes, h) = layout_page(ui, page, width, scale);
     let height = if page.paper {
         // Giấy A4: ít nhất bằng tỉ lệ trang
@@ -1360,13 +1681,21 @@ pub fn page_ui(ui: &mut Ui, page: &Page, max: egui::Vec2, compact: bool) {
     let height = if compact { height.min(max.y) } else { height };
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), egui::Sense::hover());
     if page.paper {
-        ui.painter().rect_filled(rect.translate(vec2(0.0, 2.0)), 3.0, Color32::from_black_alpha(40));
+        ui.painter().rect_filled(
+            rect.translate(vec2(0.0, 2.0)),
+            3.0,
+            Color32::from_black_alpha(40),
+        );
     }
     ui.painter().rect_filled(rect, 3.0, pal.bg);
     paint(ui, rect, shapes, pal.text);
     if !compact && page.truncated {
         ui.add_space(6.0);
-        ui.label(egui::RichText::new(tr!("preview.first_page")).weak().italics());
+        ui.label(
+            egui::RichText::new(tr!("preview.first_page"))
+                .weak()
+                .italics(),
+        );
     }
 }
 
@@ -1391,16 +1720,36 @@ pub fn sheet_ui(ui: &mut Ui, s: &Sheet, max: egui::Vec2, compact: bool) {
         let clip = ui.clip_rect();
         p.rect_filled(rect, 0.0, cells_bg);
         // Tiêu đề cột
-        p.rect_filled(Rect::from_min_size(rect.min, vec2(grid_w, row_h)), 0.0, head_bg);
-        p.rect_filled(Rect::from_min_size(rect.min, vec2(num_w, grid_h)), 0.0, head_bg);
+        p.rect_filled(
+            Rect::from_min_size(rect.min, vec2(grid_w, row_h)),
+            0.0,
+            head_bg,
+        );
+        p.rect_filled(
+            Rect::from_min_size(rect.min, vec2(num_w, grid_h)),
+            0.0,
+            head_bg,
+        );
         let mut x = rect.min.x + num_w;
         for (c, w) in widths.iter().enumerate() {
             let r = Rect::from_min_size(pos2(x, rect.min.y), vec2(*w, row_h));
-            p.text(r.center(), egui::Align2::CENTER_CENTER, col_name(s.origin.1 + c as u32), head_font.clone(), v.weak_text_color());
-            p.line_segment([pos2(x, rect.min.y), pos2(x, rect.max.y)], Stroke::new(1.0, grid));
+            p.text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                col_name(s.origin.1 + c as u32),
+                head_font.clone(),
+                v.weak_text_color(),
+            );
+            p.line_segment(
+                [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+                Stroke::new(1.0, grid),
+            );
             x += w;
         }
-        p.line_segment([pos2(x, rect.min.y), pos2(x, rect.max.y)], Stroke::new(1.0, grid));
+        p.line_segment(
+            [pos2(x, rect.min.y), pos2(x, rect.max.y)],
+            Stroke::new(1.0, grid),
+        );
         for (ri, row) in s.rows.iter().enumerate() {
             let y = rect.min.y + row_h * (ri as f32 + 1.0);
             if y > clip.max.y {
@@ -1410,67 +1759,127 @@ pub fn sheet_ui(ui: &mut Ui, s: &Sheet, max: egui::Vec2, compact: bool) {
                 continue;
             }
             let nr = Rect::from_min_size(pos2(rect.min.x, y), vec2(num_w, row_h));
-            p.text(nr.center(), egui::Align2::CENTER_CENTER, (s.origin.0 as usize + ri + 1).to_string(), head_font.clone(), v.weak_text_color());
-            p.line_segment([pos2(rect.min.x, y), pos2(rect.max.x, y)], Stroke::new(1.0, grid));
+            p.text(
+                nr.center(),
+                egui::Align2::CENTER_CENTER,
+                (s.origin.0 as usize + ri + 1).to_string(),
+                head_font.clone(),
+                v.weak_text_color(),
+            );
+            p.line_segment(
+                [pos2(rect.min.x, y), pos2(rect.max.x, y)],
+                Stroke::new(1.0, grid),
+            );
             let mut x = rect.min.x + num_w;
             for (c, (text, num)) in row.iter().enumerate() {
                 let w = widths[c];
                 if !text.is_empty() && x < clip.max.x && x + w > clip.min.x {
-                    let cell = Rect::from_min_size(pos2(x, y), vec2(w, row_h)).shrink2(vec2(4.0, 0.0));
+                    let cell =
+                        Rect::from_min_size(pos2(x, y), vec2(w, row_h)).shrink2(vec2(4.0, 0.0));
                     let cp = p.with_clip_rect(cell.intersect(clip));
                     let one_line = text.replace('\n', " ");
                     if *num {
-                        cp.text(cell.right_center(), egui::Align2::RIGHT_CENTER, one_line, font.clone(), v.text_color());
+                        cp.text(
+                            cell.right_center(),
+                            egui::Align2::RIGHT_CENTER,
+                            one_line,
+                            font.clone(),
+                            v.text_color(),
+                        );
                     } else {
-                        cp.text(cell.left_center(), egui::Align2::LEFT_CENTER, one_line, font.clone(), v.text_color());
+                        cp.text(
+                            cell.left_center(),
+                            egui::Align2::LEFT_CENTER,
+                            one_line,
+                            font.clone(),
+                            v.text_color(),
+                        );
                     }
                 }
                 x += w;
             }
         }
-        p.line_segment([pos2(rect.min.x, rect.min.y + row_h), pos2(rect.max.x, rect.min.y + row_h)], Stroke::new(1.0, grid));
-        p.line_segment([pos2(rect.min.x + num_w, rect.min.y), pos2(rect.min.x + num_w, rect.max.y)], Stroke::new(1.0, grid));
+        p.line_segment(
+            [
+                pos2(rect.min.x, rect.min.y + row_h),
+                pos2(rect.max.x, rect.min.y + row_h),
+            ],
+            Stroke::new(1.0, grid),
+        );
+        p.line_segment(
+            [
+                pos2(rect.min.x + num_w, rect.min.y),
+                pos2(rect.min.x + num_w, rect.max.y),
+            ],
+            Stroke::new(1.0, grid),
+        );
     };
 
     let tabs_h = 26.0;
-    egui::Frame::new().stroke(Stroke::new(1.0, grid)).corner_radius(4).show(ui, |ui| {
-        ui.set_width(max.x - 2.0);
-        let left = |ui: &mut Ui| {
-            ui.with_layout(egui::Layout::top_down(Align::Min), draw);
-        };
-        if compact {
-            // Khung nhỏ: cắt theo khung, không cuộn
-            egui::ScrollArea::both()
-                .id_salt("sheet_s")
-                .max_height(max.y - tabs_h)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .scroll_source(egui::scroll_area::ScrollSource::NONE)
-                .auto_shrink([false, true])
-                .show(ui, left);
-        } else {
-            egui::ScrollArea::both().id_salt("sheet_l").max_height(max.y - tabs_h - 22.0).auto_shrink([false, true]).show(ui, left);
-        }
-        // Thanh sheet ở dưới, như Excel
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (i, n) in s.names.iter().enumerate().take(if compact { 3 } else { 12 }) {
-                let t = egui::RichText::new(n).size(12.0 * scale);
-                let t = if i == 0 { t.strong().color(v.selection.stroke.color) } else { t.weak() };
-                egui::Frame::new()
-                    .fill(if i == 0 { cells_bg } else { Color32::TRANSPARENT })
-                    .inner_margin(egui::Margin::symmetric(8, 3))
-                    .show(ui, |ui| ui.label(t));
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, grid))
+        .corner_radius(4)
+        .show(ui, |ui| {
+            ui.set_width(max.x - 2.0);
+            let left = |ui: &mut Ui| {
+                ui.with_layout(egui::Layout::top_down(Align::Min), draw);
+            };
+            if compact {
+                // Khung nhỏ: cắt theo khung, không cuộn
+                egui::ScrollArea::both()
+                    .id_salt("sheet_s")
+                    .max_height(max.y - tabs_h)
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .scroll_source(egui::scroll_area::ScrollSource::NONE)
+                    .auto_shrink([false, true])
+                    .show(ui, left);
+            } else {
+                egui::ScrollArea::both()
+                    .id_salt("sheet_l")
+                    .max_height(max.y - tabs_h - 22.0)
+                    .auto_shrink([false, true])
+                    .show(ui, left);
             }
-            if s.names.len() > if compact { 3 } else { 12 } {
-                ui.label(egui::RichText::new("…").weak());
-            }
+            // Thanh sheet ở dưới, như Excel
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for (i, n) in s
+                    .names
+                    .iter()
+                    .enumerate()
+                    .take(if compact { 3 } else { 12 })
+                {
+                    let t = egui::RichText::new(n).size(12.0 * scale);
+                    let t = if i == 0 {
+                        t.strong().color(v.selection.stroke.color)
+                    } else {
+                        t.weak()
+                    };
+                    egui::Frame::new()
+                        .fill(if i == 0 {
+                            cells_bg
+                        } else {
+                            Color32::TRANSPARENT
+                        })
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| ui.label(t));
+                }
+                if s.names.len() > if compact { 3 } else { 12 } {
+                    ui.label(egui::RichText::new("…").weak());
+                }
+            });
         });
-    });
     if !compact && (s.total_rows > s.rows.len() || s.total_cols > widths.len()) {
         ui.label(
-            egui::RichText::new(tr!("preview.sheet_limit", rows = s.rows.len(), cols = widths.len(), total_rows = s.total_rows, total_cols = s.total_cols))
-                .weak()
-                .italics(),
+            egui::RichText::new(tr!(
+                "preview.sheet_limit",
+                rows = s.rows.len(),
+                cols = widths.len(),
+                total_rows = s.total_rows,
+                total_cols = s.total_cols
+            ))
+            .weak()
+            .italics(),
         );
     }
 }
@@ -1481,7 +1890,11 @@ pub fn slide_ui(ui: &mut Ui, s: &Slide, max: egui::Vec2, compact: bool) {
     let h = width * 9.0 / 16.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, h), egui::Sense::hover());
     let p = ui.painter_at(rect);
-    p.rect_filled(rect.translate(vec2(0.0, 2.0)), 4.0, Color32::from_black_alpha(40));
+    p.rect_filled(
+        rect.translate(vec2(0.0, 2.0)),
+        4.0,
+        Color32::from_black_alpha(40),
+    );
     p.rect_filled(rect, 4.0, Color32::WHITE);
     let k = width / 1000.0;
     let ink = Color32::from_gray(35);
@@ -1492,8 +1905,20 @@ pub fn slide_ui(ui: &mut Ui, s: &Slide, max: egui::Vec2, compact: bool) {
     if let Some(t) = &s.title {
         let mut job = LayoutJob::default();
         job.wrap.max_width = inner;
-        job.halign = if only_title { Align::Center } else { Align::Min };
-        job.append(t, 0.0, TextFormat { font_id: FontId::new(46.0 * k, w11ui::style::bold()), color: ink, ..Default::default() });
+        job.halign = if only_title {
+            Align::Center
+        } else {
+            Align::Min
+        };
+        job.append(
+            t,
+            0.0,
+            TextFormat {
+                font_id: FontId::new(46.0 * k, w11ui::style::bold()),
+                color: ink,
+                ..Default::default()
+            },
+        );
         let g = p.layout_job(job);
         let gh = g.size().y;
         if only_title {
@@ -1512,32 +1937,63 @@ pub fn slide_ui(ui: &mut Ui, s: &Slide, max: egui::Vec2, compact: bool) {
         let size = (28.0 - *lvl as f32 * 3.0).max(16.0) * k;
         let mut job = LayoutJob::default();
         job.wrap.max_width = inner - indent;
-        let fam = if *bold { w11ui::style::bold() } else { FontFamily::Proportional };
-        job.append(t, 0.0, TextFormat { font_id: FontId::new(size, fam), color: ink, ..Default::default() });
+        let fam = if *bold {
+            w11ui::style::bold()
+        } else {
+            FontFamily::Proportional
+        };
+        job.append(
+            t,
+            0.0,
+            TextFormat {
+                font_id: FontId::new(size, fam),
+                color: ink,
+                ..Default::default()
+            },
+        );
         let g = p.layout_job(job);
-        p.text(pos2(rect.min.x + pad + indent - 22.0 * k, y), egui::Align2::LEFT_TOP, "•", FontId::proportional(size), ink);
+        p.text(
+            pos2(rect.min.x + pad + indent - 22.0 * k, y),
+            egui::Align2::LEFT_TOP,
+            "•",
+            FontId::proportional(size),
+            ink,
+        );
         let gh = g.size().y;
         p.galley(pos2(rect.min.x + pad + indent, y), g, ink);
         y += gh + 12.0 * k;
     }
     let _ = compact;
-    ui.label(egui::RichText::new(tr!("preview.slide", n = s.count.max(1))).weak().small());
+    ui.label(
+        egui::RichText::new(tr!("preview.slide", n = s.count.max(1)))
+            .weak()
+            .small(),
+    );
 }
 
 /// Vẽ danh sách trong file nén dạng cây.
 pub fn archive_ui(ui: &mut Ui, a: &Archive, max: egui::Vec2, compact: bool) {
     // Luôn xếp dọc, sát trái, đủ chiều rộng — bất kể bố cục bên ngoài
-    ui.allocate_ui_with_layout(vec2(max.x, max.y), egui::Layout::top_down(Align::Min), |ui| {
-        ui.set_width(max.x);
-        archive_inner(ui, a, max, compact)
-    });
+    ui.allocate_ui_with_layout(
+        vec2(max.x, max.y),
+        egui::Layout::top_down(Align::Min),
+        |ui| {
+            ui.set_width(max.x);
+            archive_inner(ui, a, max, compact)
+        },
+    );
 }
 
 fn archive_inner(ui: &mut Ui, a: &Archive, max: egui::Vec2, compact: bool) {
     let weak = ui.visuals().weak_text_color();
     ui.label(
-        egui::RichText::new(tr!("preview.archive_sum", files = a.files, dirs = a.dirs, size = crate::fsutil::human_size(a.unpacked)))
-            .weak(),
+        egui::RichText::new(tr!(
+            "preview.archive_sum",
+            files = a.files,
+            dirs = a.dirs,
+            size = crate::fsutil::human_size(a.unpacked)
+        ))
+        .weak(),
     );
     ui.add_space(4.0);
     let row_h = 22.0;
@@ -1546,9 +2002,11 @@ fn archive_inner(ui: &mut Ui, a: &Archive, max: egui::Vec2, compact: bool) {
             for e in rows {
                 let depth = e.path.matches('/').count();
                 let name = e.path.rsplit('/').next().unwrap_or(&e.path);
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::hover());
+                let (rect, resp) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::hover());
                 if resp.hovered() {
-                    ui.painter().rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    ui.painter()
+                        .rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
                 }
                 let x = rect.min.x + 6.0 + depth as f32 * 18.0;
                 let ir = Rect::from_center_size(pos2(x + 8.0, rect.center().y), vec2(16.0, 16.0));
@@ -1559,9 +2017,16 @@ fn archive_inner(ui: &mut Ui, a: &Archive, max: egui::Vec2, compact: bool) {
                     let k = crate::fsutil::kind_of(&ext, false, 0);
                     w11ui::icons::file(ui, ir, k, &ext);
                 }
-                let size_txt = if e.dir { String::new() } else { crate::fsutil::human_size(e.size) };
+                let size_txt = if e.dir {
+                    String::new()
+                } else {
+                    crate::fsutil::human_size(e.size)
+                };
                 let size_w = if size_txt.is_empty() { 0.0 } else { 80.0 };
-                let tr = Rect::from_min_max(pos2(x + 22.0, rect.min.y), pos2(rect.max.x - size_w - 6.0, rect.max.y));
+                let tr = Rect::from_min_max(
+                    pos2(x + 22.0, rect.min.y),
+                    pos2(rect.max.x - size_w - 6.0, rect.max.y),
+                );
                 ui.painter().with_clip_rect(tr).text(
                     tr.left_center(),
                     egui::Align2::LEFT_CENTER,
@@ -1570,7 +2035,13 @@ fn archive_inner(ui: &mut Ui, a: &Archive, max: egui::Vec2, compact: bool) {
                     ui.visuals().text_color(),
                 );
                 if !size_txt.is_empty() {
-                    ui.painter().text(rect.right_center() - vec2(8.0, 0.0), egui::Align2::RIGHT_CENTER, size_txt, FontId::proportional(12.0), weak);
+                    ui.painter().text(
+                        rect.right_center() - vec2(8.0, 0.0),
+                        egui::Align2::RIGHT_CENTER,
+                        size_txt,
+                        FontId::proportional(12.0),
+                        weak,
+                    );
                 }
             }
         });
@@ -1579,18 +2050,25 @@ fn archive_inner(ui: &mut Ui, a: &Archive, max: egui::Vec2, compact: bool) {
         let n = ((max.y - 30.0) / row_h).max(3.0) as usize;
         show(ui, &a.entries[..a.entries.len().min(n)]);
         if a.entries.len() > n {
-            ui.label(egui::RichText::new(tr!("preview.more_items", n = a.entries.len() - n)).weak().small());
+            ui.label(
+                egui::RichText::new(tr!("preview.more_items", n = a.entries.len() - n))
+                    .weak()
+                    .small(),
+            );
         }
     } else {
         let total = a.entries.len();
-        egui::ScrollArea::vertical().id_salt("archive").max_height(max.y - 30.0).auto_shrink([false, false]).show_rows(
-            ui,
-            row_h,
-            total,
-            |ui, range| show(ui, &a.entries[range]),
-        );
+        egui::ScrollArea::vertical()
+            .id_salt("archive")
+            .max_height(max.y - 30.0)
+            .auto_shrink([false, false])
+            .show_rows(ui, row_h, total, |ui, range| show(ui, &a.entries[range]));
         if a.truncated {
-            ui.label(egui::RichText::new(tr!("preview.archive_limit", n = ARCHIVE_ENTRIES)).weak().italics());
+            ui.label(
+                egui::RichText::new(tr!("preview.archive_limit", n = ARCHIVE_ENTRIES))
+                    .weak()
+                    .italics(),
+            );
         }
     }
 }
@@ -1602,9 +2080,13 @@ pub fn doc_ui(ui: &mut Ui, d: &Doc, max: egui::Vec2, compact: bool) {
             if compact {
                 page_ui(ui, p, max, true);
             } else {
-                egui::ScrollArea::vertical().id_salt("office_page").max_height(max.y).auto_shrink([false, false]).show(ui, |ui| {
-                    ui.vertical_centered(|ui| page_ui(ui, p, vec2(max.x - 24.0, max.y), false));
-                });
+                egui::ScrollArea::vertical()
+                    .id_salt("office_page")
+                    .max_height(max.y)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.vertical_centered(|ui| page_ui(ui, p, vec2(max.x - 24.0, max.y), false));
+                    });
             }
         }
         Doc::Sheet(s) => sheet_ui(ui, s, max, compact),
@@ -1612,4 +2094,3 @@ pub fn doc_ui(ui: &mut Ui, d: &Doc, max: egui::Vec2, compact: bool) {
         Doc::Archive(a) => archive_ui(ui, a, max, compact),
     }
 }
-

@@ -14,14 +14,20 @@ struct Pins {
     loaded: bool,
 }
 
-static PINS: Mutex<Pins> = Mutex::new(Pins { list: Vec::new(), mtime: None, loaded: false });
+static PINS: Mutex<Pins> = Mutex::new(Pins {
+    list: Vec::new(),
+    mtime: None,
+    loaded: false,
+});
 
 fn file() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("fexplorer/pinned"))
 }
 
 fn mtime() -> Option<SystemTime> {
-    file().and_then(|f| fs::metadata(f).ok()).and_then(|m| m.modified().ok())
+    file()
+        .and_then(|f| fs::metadata(f).ok())
+        .and_then(|m| m.modified().ok())
 }
 
 /// Đọc lại file nếu cửa sổ khác vừa sửa.
@@ -34,14 +40,23 @@ fn sync(p: &mut Pins) {
     p.mtime = m;
     p.list = file()
         .and_then(|f| fs::read_to_string(f).ok())
-        .map(|t| t.lines().filter(|l| !l.trim().is_empty()).map(PathBuf::from).collect())
+        .map(|t| {
+            t.lines()
+                .filter(|l| !l.trim().is_empty())
+                .map(PathBuf::from)
+                .collect()
+        })
         .unwrap_or_default();
 }
 
 fn save(p: &mut Pins) {
     let Some(f) = file() else { return };
     let _ = fs::create_dir_all(f.parent().unwrap());
-    let text: String = p.list.iter().map(|x| format!("{}\n", x.display())).collect();
+    let text: String = p
+        .list
+        .iter()
+        .map(|x| format!("{}\n", x.display()))
+        .collect();
     // ghi file tạm rồi đổi tên: cửa sổ khác không bao giờ đọc phải file dở
     let tmp = f.with_extension("tmp");
     if fs::write(&tmp, text).is_ok() {
@@ -85,7 +100,12 @@ pub fn unpin(paths: &[PathBuf]) {
 pub fn move_to(from: &Path, to: &Path) {
     let mut p = PINS.lock().unwrap();
     sync(&mut p);
-    let (Some(i), Some(j)) = (p.list.iter().position(|x| x == from), p.list.iter().position(|x| x == to)) else { return };
+    let (Some(i), Some(j)) = (
+        p.list.iter().position(|x| x == from),
+        p.list.iter().position(|x| x == to),
+    ) else {
+        return;
+    };
     if i != j {
         let x = p.list.remove(i);
         p.list.insert(j, x);

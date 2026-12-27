@@ -10,7 +10,12 @@ pub enum SortKey {
 }
 
 impl SortKey {
-    pub const ALL: [SortKey; 4] = [SortKey::Name, SortKey::Modified, SortKey::Type, SortKey::Size];
+    pub const ALL: [SortKey; 4] = [
+        SortKey::Name,
+        SortKey::Modified,
+        SortKey::Type,
+        SortKey::Size,
+    ];
     pub fn label(self) -> String {
         match self {
             SortKey::Name => tr!("sort.name"),
