@@ -230,6 +230,10 @@ enum RowEv {
 pub struct App {
     /// Ô đang chọn ở trang This PC ("dir:…" hoặc "dev:…"): bấm một lần chọn, bấm đúp mở
     pc_sel: Option<String>,
+    /// Hộp thoại Thuộc tính của This PC (thông tin máy, đọc khi mở)
+    pc_props: Option<Vec<(String, String)>>,
+    /// Hộp thoại Kết nối ổ mạng
+    net: Option<NetDlg>,
     /// nhận thư mục từ lần chạy `fexplorer …` sau
     instance: Option<w11ui::instance::Instance>,
     tabs: Vec<Tab>,
@@ -449,6 +453,8 @@ impl App {
         };
         let mut app = App {
             pc_sel: None,
+            pc_props: None,
+            net: None,
             instance,
             tabs: locs.into_iter().map(Tab::new).collect(),
             active: 0,
@@ -2553,7 +2559,7 @@ impl App {
                                    indent: f32| {
                             let Some(loc) = loc else { return };
                             let resp = icons::side_row(ui, icon, label, cur == loc, indent);
-                            resp.context_menu(|ui| place_menu(ui, &loc, false, &place_req));
+                            resp.context_menu(|ui| place_menu(ui, &loc, &place_req));
                             if resp.clicked() {
                                 go.set(Some(loc));
                             }
@@ -3125,7 +3131,8 @@ impl App {
                                     (Some(img), Some(size)) => {
                                         let k = (icon_rect.width() / size.x.max(1.0))
                                             .min(icon_rect.height() / size.y.max(1.0));
-                                        let fit = Rect::from_center_size(icon_rect.center(), size * k);
+                                        let fit =
+                                            Rect::from_center_size(icon_rect.center(), size * k);
                                         img.paint_at(ui, fit);
                                         if e.kind == Kind::Video {
                                             play_badge(ui.painter(), icon_rect.center());
@@ -3196,7 +3203,7 @@ impl App {
         let preq: std::cell::Cell<Option<PlaceReq>> = std::cell::Cell::new(None);
         // nền: chuột phải mở menu của This PC (tạo trước để các ô nằm trên)
         let bg = ui.interact(ui.max_rect(), Id::unique("this_pc_bg"), Sense::click());
-        bg.context_menu(|ui| place_menu(ui, &Loc::ThisPc, true, &preq));
+        bg.context_menu(|ui| place_menu(ui, &Loc::ThisPc, &preq));
         let mut sel = self.pc_sel.clone();
         if bg.clicked() || bg.secondary_clicked() {
             sel = None;
@@ -3273,7 +3280,7 @@ impl App {
                         );
                         let resp = resp.on_hover_text(p.display().to_string());
                         let loc = Loc::Dir(p);
-                        resp.context_menu(|ui| place_menu(ui, &loc, false, &preq));
+                        resp.context_menu(|ui| place_menu(ui, &loc, &preq));
                         // như trong thư mục: bấm một lần chọn, bấm đúp mới mở
                         if resp.clicked() || resp.secondary_clicked() {
                             sel = Some(key);
@@ -3400,6 +3407,112 @@ impl App {
         self.run_drive_req(ui.ctx());
     }
 
+    /// Hộp thoại của This PC: Thuộc tính (thông tin máy), Kết nối ổ mạng
+    fn pc_dialogs(&mut self, ctx: &egui::Context) {
+        if let Some(rows) = &self.pc_props {
+            let title = format!("{} — {}", tr!("place.this_pc"), tr!("act.properties"));
+            let open =
+                w11ui::chrome::dialog_window(ctx, "pc_props", &title, [460.0, 380.0], |ui| {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                        icons::place(ui, r, Icon::Pc);
+                        let host = rows.first().map(|r| r.1.as_str()).unwrap_or_default();
+                        ui.label(RichText::new(host).strong().size(17.0));
+                    });
+                    ui.separator();
+                    egui::Grid::new("pc_props_grid")
+                        .num_columns(2)
+                        .spacing([16.0, 8.0])
+                        .show(ui, |ui| {
+                            for (k, v) in rows {
+                                ui.label(RichText::new(k).weak());
+                                ui.add(egui::Label::new(v).wrap());
+                                ui.end_row();
+                            }
+                        });
+                    if let Some(app) = fsutil::info_center() {
+                        ui.add_space(10.0);
+                        if ui.button(tr!("sys.more")).clicked() {
+                            use std::os::unix::process::CommandExt;
+                            let _ = std::process::Command::new(app).process_group(0).spawn();
+                        }
+                    }
+                });
+            if !open {
+                self.pc_props = None;
+            }
+        }
+        let mut submit = None;
+        if let Some(n) = &mut self.net {
+            let mut cancel = false;
+            let open = w11ui::chrome::dialog_window(
+                ctx,
+                "connect_network",
+                &tr!("net.title"),
+                [480.0, 250.0],
+                |ui| {
+                    ui.label(tr!("net.hint"));
+                    ui.add_space(6.0);
+                    let mut enter = false;
+                    egui::Grid::new("net_grid")
+                        .num_columns(2)
+                        .spacing([12.0, 8.0])
+                        .show(ui, |ui| {
+                            // kio-fuse: KDE tự hỏi mật khẩu bằng hộp thoại của nó
+                            let kio = fsutil::net_backend() == Some(fsutil::NetBackend::KioFuse);
+                            let mut fields = vec![
+                                (tr!("net.address"), &mut n.addr, false),
+                                (tr!("net.user"), &mut n.user, false),
+                            ];
+                            if !kio {
+                                fields.push((tr!("net.password"), &mut n.pass, true));
+                            }
+                            for (k, v, pw) in fields {
+                                ui.label(k);
+                                let r = ui.add(
+                                    egui::TextEdit::singleline(v)
+                                        .password(pw)
+                                        .desired_width(300.0),
+                                );
+                                enter |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                                ui.end_row();
+                            }
+                        });
+                    if fsutil::net_backend() == Some(fsutil::NetBackend::KioFuse) {
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(tr!("net.kde_login")).weak());
+                    }
+                    ui.add_space(10.0);
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button(tr!("dialog.cancel")).clicked() {
+                            cancel = true;
+                        }
+                        let ok = !n.addr.trim().is_empty();
+                        if ui
+                            .add_enabled(ok, egui::Button::new(tr!("net.connect")))
+                            .clicked()
+                            || (ok && enter)
+                        {
+                            submit =
+                                Some((n.addr.trim().to_string(), n.user.clone(), n.pass.clone()));
+                        }
+                    });
+                },
+            );
+            if !open || cancel {
+                self.net = None;
+            }
+        }
+        if let Some((addr, user, pass)) = submit {
+            self.net = None;
+            self.set_status(ctx, tr!("net.connecting", addr = addr));
+            self.spawn_job(ctx, move || JobMsg::Mounted {
+                result: fsutil::net_mount(&addr, &user, &pass),
+                new_tab: false,
+            });
+        }
+    }
+
     fn run_place_req(&mut self, ctx: &egui::Context, r: PlaceReq) {
         match r {
             PlaceReq::Open(l) => self.nav_to = Some(l),
@@ -3428,6 +3541,18 @@ impl App {
                 self.properties = Some(p);
             }
             PlaceReq::Refresh => self.drives = fsutil::drives(),
+            PlaceReq::NewWindow(l) => spawn_window(&loc_to_payload(&l)),
+            PlaceReq::ManageDisks => {
+                if let Some(app) = fsutil::disk_manager() {
+                    use std::os::unix::process::CommandExt;
+                    let _ = std::process::Command::new(app).process_group(0).spawn();
+                }
+            }
+            PlaceReq::Network => self.net = Some(NetDlg::default()),
+            PlaceReq::PcProps => {
+                self.drives = fsutil::drives();
+                self.pc_props = Some(pc_info(&self.drives));
+            }
         }
         ctx.request_repaint();
     }
@@ -3707,6 +3832,7 @@ impl App {
             }
         }
 
+        self.pc_dialogs(ctx);
         self.open_with_ui(ctx);
 
         // Lỗi
@@ -3995,10 +4121,99 @@ enum PlaceReq {
     Properties(PathBuf),
     /// Đọc lại danh sách ổ đĩa
     Refresh,
+    NewWindow(Loc),
+    /// Mở trình quản lý ổ đĩa (KDE Partition Manager, GNOME Disks)
+    ManageDisks,
+    /// Hộp thoại Kết nối ổ mạng
+    Network,
+    /// Thuộc tính của This PC (thông tin máy)
+    PcProps,
 }
 
-/// Menu chuột phải của một địa điểm. `refresh`: thêm "Làm mới" (nền trang This PC).
-fn place_menu(ui: &mut Ui, loc: &Loc, refresh: bool, req: &std::cell::Cell<Option<PlaceReq>>) {
+#[derive(Default)]
+struct NetDlg {
+    addr: String,
+    user: String,
+    pass: String,
+}
+
+/// Thông báo sai tên đăng nhập / mật khẩu khi kết nối ổ mạng.
+pub fn wrong_login() -> String {
+    tr!("net.wrong_login").to_string()
+}
+
+pub fn no_net_backend() -> String {
+    tr!("net.no_backend").to_string()
+}
+
+/// Thông tin máy cho hộp thoại Thuộc tính của This PC: (nhãn, giá trị).
+fn pc_info(drives: &[Drive]) -> Vec<(String, String)> {
+    let read = |p: &str| fs::read_to_string(p).unwrap_or_default();
+    let mut rows = vec![];
+    rows.push((
+        tr!("sys.device").to_string(),
+        read("/proc/sys/kernel/hostname").trim().to_string(),
+    ));
+    let os = read("/etc/os-release")
+        .lines()
+        .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+        .map(|v| v.trim_matches('"').to_string())
+        .unwrap_or_else(|| "Linux".into());
+    rows.push((tr!("sys.os").to_string(), os));
+    rows.push((
+        tr!("sys.kernel").to_string(),
+        read("/proc/sys/kernel/osrelease").trim().to_string(),
+    ));
+    let desk = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let sess = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    if !desk.is_empty() {
+        let d = if sess.is_empty() {
+            desk
+        } else {
+            format!("{desk} ({sess})")
+        };
+        rows.push((tr!("sys.desktop").to_string(), d));
+    }
+    let cpu = read("/proc/cpuinfo");
+    let model = cpu
+        .lines()
+        .find_map(|l| l.strip_prefix("model name").and_then(|r| r.split_once(':')))
+        .map(|(_, v)| v.trim().to_string());
+    let threads = cpu.lines().filter(|l| l.starts_with("processor")).count();
+    if let Some(m) = model {
+        rows.push((
+            tr!("sys.cpu").to_string(),
+            format!("{m}\n{}", tr!("sys.threads", n = threads)),
+        ));
+    }
+    let kb = read("/proc/meminfo")
+        .lines()
+        .find_map(|l| l.strip_prefix("MemTotal:"))
+        .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok());
+    if let Some(kb) = kb {
+        rows.push((tr!("sys.ram").to_string(), fsutil::human_size(kb * 1024)));
+    }
+    let (total, free) = drives
+        .iter()
+        .filter(|d| d.mounted)
+        .fold((0, 0), |(t, f), d| (t + d.total, f + d.free));
+    if total > 0 {
+        rows.push((
+            tr!("sys.storage").to_string(),
+            tr!(
+                "place.drive_info",
+                free = fsutil::human_size(free),
+                total = fsutil::human_size(total)
+            )
+            .to_string(),
+        ));
+    }
+    rows
+}
+
+/// Menu chuột phải của một địa điểm: This PC (menu trái, nền trang This PC) hoặc thư mục
+/// (ô ở trang This PC, mục cố định ở menu trái).
+fn place_menu(ui: &mut Ui, loc: &Loc, req: &std::cell::Cell<Option<PlaceReq>>) {
     ctxmenu::begin(ui);
     let pick = |ui: &mut Ui, r: PlaceReq| {
         req.set(Some(r));
@@ -4010,23 +4225,48 @@ fn place_menu(ui: &mut Ui, loc: &Loc, refresh: bool, req: &std::cell::Cell<Optio
     if ctxmenu::item(ui, Some(Icon::NewTab), &tr!("act.open_new_tab"), "", true).clicked() {
         pick(ui, PlaceReq::NewTab(loc.clone()));
     }
-    if let Some(d) = loc.dir() {
-        let d = d.to_path_buf();
-        if ctxmenu::item(ui, Some(Icon::Terminal), &tr!("act.open_terminal"), "", true).clicked() {
-            pick(ui, PlaceReq::Terminal(d.clone()));
-        }
-        if ctxmenu::item(ui, Some(Icon::Link), &tr!("act.copy_path"), "", true).clicked() {
-            pick(ui, PlaceReq::CopyPath(d.clone()));
-        }
-        ctxmenu::separator(ui);
-        if ctxmenu::item(ui, Some(Icon::Info), &tr!("act.properties"), "", true).clicked() {
-            pick(ui, PlaceReq::Properties(d));
-        }
+    if ctxmenu::item(ui, Some(Icon::Plus), &tr!("act.open_new_window"), "", true).clicked() {
+        pick(ui, PlaceReq::NewWindow(loc.clone()));
     }
-    if refresh {
-        ctxmenu::separator(ui);
-        if ctxmenu::item(ui, Some(Icon::Refresh), &tr!("act.refresh"), "F5", true).clicked() {
-            pick(ui, PlaceReq::Refresh);
+    match loc.dir() {
+        Some(d) => {
+            let d = d.to_path_buf();
+            if ctxmenu::item(
+                ui,
+                Some(Icon::Terminal),
+                &tr!("act.open_terminal"),
+                "",
+                true,
+            )
+            .clicked()
+            {
+                pick(ui, PlaceReq::Terminal(d.clone()));
+            }
+            if ctxmenu::item(ui, Some(Icon::Link), &tr!("act.copy_path"), "", true).clicked() {
+                pick(ui, PlaceReq::CopyPath(d.clone()));
+            }
+            ctxmenu::separator(ui);
+            if ctxmenu::item(ui, Some(Icon::Info), &tr!("act.properties"), "", true).clicked() {
+                pick(ui, PlaceReq::Properties(d));
+            }
+        }
+        None => {
+            ctxmenu::separator(ui);
+            if ctxmenu::item(ui, Some(Icon::Refresh), &tr!("act.refresh"), "F5", true).clicked() {
+                pick(ui, PlaceReq::Refresh);
+            }
+            let dm = fsutil::disk_manager().is_some();
+            if ctxmenu::item(ui, Some(Icon::Drive), &tr!("act.manage_disks"), "", dm).clicked() {
+                pick(ui, PlaceReq::ManageDisks);
+            }
+            let net = fsutil::net_backend().is_some();
+            if ctxmenu::item(ui, Some(Icon::Link), &tr!("act.connect_network"), "", net).clicked() {
+                pick(ui, PlaceReq::Network);
+            }
+            ctxmenu::separator(ui);
+            if ctxmenu::item(ui, Some(Icon::Info), &tr!("act.properties"), "", true).clicked() {
+                pick(ui, PlaceReq::PcProps);
+            }
         }
     }
 }

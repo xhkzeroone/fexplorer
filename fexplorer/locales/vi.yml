@@ -29,6 +29,9 @@ act:
   text_document: Tài liệu văn bản
   open: Mở
   open_new_tab: Mở trong thẻ mới
+  open_new_window: Mở trong cửa sổ mới
+  manage_disks: Quản lý ổ đĩa
+  connect_network: Kết nối ổ mạng…
   open_terminal: Mở Terminal tại đây
   properties: Thuộc tính
   close_tab: Đóng thẻ
@@ -221,3 +224,24 @@ sc:
   refresh: Làm mới
   terminal: Mở Terminal
   properties: Thuộc tính
+sys:
+  device: Tên máy
+  os: Hệ điều hành
+  kernel: Nhân (kernel)
+  desktop: Môi trường desktop
+  cpu: Bộ xử lý
+  threads: "%{n} luồng"
+  ram: RAM
+  storage: Dung lượng lưu trữ
+  more: Xem chi tiết…
+net:
+  title: Kết nối ổ mạng
+  hint: "Địa chỉ thư mục, vd. smb://máy-chủ/thư-mục hoặc sftp://tên@máy/đường-dẫn"
+  address: Địa chỉ
+  user: Tên đăng nhập
+  password: Mật khẩu
+  connect: Kết nối
+  connecting: "Đang kết nối %{addr}…"
+  wrong_login: Sai tên đăng nhập hoặc mật khẩu
+  no_backend: "Cần cài kio-fuse (KDE) hoặc gvfs (GNOME) để kết nối ổ mạng"
+  kde_login: KDE sẽ hỏi mật khẩu nếu máy chủ cần.

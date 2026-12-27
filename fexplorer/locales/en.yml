@@ -29,6 +29,9 @@ act:
   text_document: Text document
   open: Open
   open_new_tab: Open in new tab
+  open_new_window: Open in new window
+  manage_disks: Manage disks
+  connect_network: Connect to network drive…
   open_terminal: Open in Terminal
   properties: Properties
   close_tab: Close tab
@@ -221,3 +224,24 @@ sc:
   refresh: Refresh
   terminal: Open in Terminal
   properties: Properties
+sys:
+  device: Device name
+  os: Operating system
+  kernel: Kernel
+  desktop: Desktop
+  cpu: Processor
+  threads: "%{n} threads"
+  ram: Installed RAM
+  storage: Storage
+  more: More details…
+net:
+  title: Connect to network drive
+  hint: "Folder address, e.g. smb://server/share or sftp://user@host/path"
+  address: Address
+  user: User name
+  password: Password
+  connect: Connect
+  connecting: "Connecting to %{addr}…"
+  wrong_login: Wrong user name or password
+  no_backend: "Install kio-fuse (KDE) or gvfs (GNOME) to connect to network drives"
+  kde_login: KDE asks for the password when the server needs one.

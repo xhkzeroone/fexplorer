@@ -712,3 +712,201 @@ pub fn open_terminal(dir: &Path) {
         }
     }
 }
+
+/// Ứng dụng đầu tiên có trong PATH.
+fn first_in_path(names: &[&'static str]) -> Option<&'static str> {
+    let path = std::env::var_os("PATH")?;
+    names
+        .iter()
+        .copied()
+        .find(|n| std::env::split_paths(&path).any(|d| d.join(n).is_file()))
+}
+
+/// Trình quản lý ổ đĩa có trên máy (cho mục "Quản lý ổ đĩa" của This PC).
+pub fn disk_manager() -> Option<&'static str> {
+    static APP: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *APP.get_or_init(|| first_in_path(&["partitionmanager", "gnome-disks"]))
+}
+
+/// Trình xem thông tin máy (KDE Info Center), cho nút "Xem chi tiết" ở Thuộc tính của This PC.
+pub fn info_center() -> Option<&'static str> {
+    static APP: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    *APP.get_or_init(|| first_in_path(&["kinfocenter"]))
+}
+
+/// Cách gắn ổ mạng có trên máy.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum NetBackend {
+    /// kio-fuse của KDE: KDE tự hỏi mật khẩu bằng hộp thoại của nó
+    KioFuse,
+    /// gvfs (`gio mount`): mật khẩu nhập ở hộp thoại của app
+    Gio,
+}
+
+pub fn net_backend() -> Option<NetBackend> {
+    static B: std::sync::OnceLock<Option<NetBackend>> = std::sync::OnceLock::new();
+    *B.get_or_init(|| {
+        let service = |n: &str| {
+            [
+                "/usr/share/dbus-1/services",
+                "/usr/local/share/dbus-1/services",
+            ]
+            .iter()
+            .any(|d| Path::new(d).join(n).is_file())
+        };
+        if service("org.kde.KIOFuse.service") && first_in_path(&["busctl"]).is_some() {
+            Some(NetBackend::KioFuse)
+        } else if first_in_path(&["gio"]).is_some() && service("org.gtk.vfs.Daemon.service") {
+            Some(NetBackend::Gio)
+        } else {
+            None
+        }
+    })
+}
+
+/// Kết nối ổ mạng (smb://, sftp://, ftp://, webdav://…) và trả về đường dẫn cục bộ của nó.
+pub fn net_mount(addr: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
+    match net_backend() {
+        Some(NetBackend::KioFuse) => kio_mount(&with_user(addr, user)),
+        Some(NetBackend::Gio) => gio_mount(addr, user, pass),
+        None => Err(crate::app::no_net_backend()),
+    }
+}
+
+/// Thêm tên đăng nhập vào địa chỉ ("smb://nas/x" → "smb://alex@nas/x") nếu chưa có.
+fn with_user(addr: &str, user: &str) -> String {
+    let user = user.trim();
+    match addr.split_once("://") {
+        Some((scheme, rest)) if !user.is_empty() => {
+            let host_end = rest.find('/').unwrap_or(rest.len());
+            if rest[..host_end].contains('@') {
+                addr.to_string()
+            } else {
+                format!("{scheme}://{}@{rest}", percent_encode_user(user))
+            }
+        }
+        _ => addr.to_string(),
+    }
+}
+
+fn percent_encode_user(u: &str) -> String {
+    u.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// Gắn qua kio-fuse (D-Bus org.kde.KIOFuse): KIO hỏi mật khẩu bằng hộp thoại của KDE.
+fn kio_mount(url: &str) -> Result<PathBuf, String> {
+    let out = std::process::Command::new("busctl")
+        .args([
+            "--user",
+            "--timeout=600",
+            "call",
+            "org.kde.KIOFuse",
+            "/org/kde/KIOFuse",
+            "org.kde.KIOFuse.VFS",
+            "mountUrl",
+            "s",
+            url,
+        ])
+        .output()
+        .map_err(|e| format!("busctl: {e}"))?;
+    if !out.status.success() {
+        let e = String::from_utf8_lossy(&out.stderr);
+        return Err(e.trim().trim_start_matches("Call failed: ").to_string());
+    }
+    // s "/run/user/1000/kio-fuse-xxxx/smb/nas/share"
+    let o = String::from_utf8_lossy(&out.stdout);
+    o.trim()
+        .strip_prefix("s ")
+        .map(|p| PathBuf::from(p.trim().trim_matches('"')))
+        .ok_or_else(|| o.trim().to_string())
+}
+
+/// Kết nối ổ mạng bằng `gio mount` (gvfs) và trả về đường dẫn cục bộ của nó (FUSE của gvfs).
+/// Trả lời các câu hỏi của gio: tên đăng nhập, miền (để mặc định), mật khẩu.
+fn gio_mount(addr: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("gio")
+        .args(["mount", addr])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("gio: {e}"))?;
+    let mut stdin = child.stdin.take();
+    let mut out = child.stdout.take().ok_or("gio")?;
+    let mut err_pipe = child.stderr.take().ok_or("gio")?;
+    let err_thread = std::thread::spawn(move || {
+        let mut e = String::new();
+        let _ = err_pipe.read_to_string(&mut e);
+        e
+    });
+    let (mut buf, mut passwords, mut wrong) = (String::new(), 0, false);
+    let mut b = [0u8; 512];
+    while let Ok(n) = out.read(&mut b) {
+        if n == 0 {
+            break;
+        }
+        buf.push_str(&String::from_utf8_lossy(&b[..n]));
+        let prompt = buf.rsplit('\n').next().unwrap_or("").trim_end().to_string();
+        if !(prompt.ends_with(':') || prompt.ends_with('?')) {
+            continue;
+        }
+        buf.clear();
+        let low = prompt.to_lowercase();
+        let answer = if low.starts_with("password") {
+            passwords += 1;
+            if passwords > 1 {
+                wrong = true;
+                let _ = child.kill();
+                break;
+            }
+            pass.to_string()
+        } else if low.starts_with("user") {
+            user.to_string()
+        } else if low.contains("anonymous") {
+            (if user.is_empty() && pass.is_empty() {
+                "y"
+            } else {
+                "n"
+            })
+            .to_string()
+        } else {
+            String::new()
+        };
+        if let Some(i) = stdin.as_mut() {
+            let _ = writeln!(i, "{answer}");
+            let _ = i.flush();
+        }
+    }
+    drop(stdin);
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let err = err_thread.join().unwrap_or_default();
+    if wrong {
+        return Err(crate::app::wrong_login());
+    }
+    if !status.success() && !err.to_lowercase().contains("already mounted") {
+        let e = err.trim();
+        return Err(if e.is_empty() {
+            format!("gio mount {addr}")
+        } else {
+            e.to_string()
+        });
+    }
+    let info = Command::new("gio")
+        .args(["info", addr])
+        .output()
+        .map_err(|e| e.to_string())?;
+    String::from_utf8_lossy(&info.stdout)
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("local path:"))
+        .map(|p| PathBuf::from(p.trim()))
+        .ok_or_else(|| format!("gio info {addr}"))
+}
