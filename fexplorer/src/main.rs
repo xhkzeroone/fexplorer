@@ -8,6 +8,7 @@ macro_rules! tr {
 mod actions;
 mod app;
 mod docrender;
+mod fm1;
 mod fsutil;
 mod menu;
 mod office;
@@ -22,6 +23,13 @@ pub const NEW_WINDOW_ARG: &str = "--new-window";
 fn main() -> eframe::Result {
     let mut new_window = false;
     let mut starts: Vec<String> = vec![];
+    if std::env::args().nth(1).as_deref() == Some(fm1::DAEMON_ARG) {
+        if let Err(e) = fm1::run() {
+            eprintln!("fexplorer: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     for a in std::env::args().skip(1) {
         if a == NEW_WINDOW_ARG {
             new_window = true;

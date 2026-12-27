@@ -57,9 +57,31 @@ StartupWMClass=fexplorer
 X-KDE-Shortcuts=Meta+E
 ```
 
-`fexplorer DIR…` (also `file://` URLs, or a file: its folder) opens the folders as tabs in the
-window used last when one is open; `--new-window` always opens a window. Without arguments
-(Meta+E) it opens a new window, as on Windows.
+`fexplorer DIR…` (also `file://` URLs, or a file: its folder, with the file selected) opens the
+folders as tabs in the window used last when one is open; files of one folder share a tab.
+`--new-window` always opens a window. Without arguments (Meta+E) it opens a new window, as on
+Windows.
+
+### "Show in folder" of other apps
+
+Firefox, Chromium and KDE apps open the file manager through D-Bus
+(`org.freedesktop.FileManager1`: `ShowFolders`, `ShowItems`, `ShowItemProperties`).
+`fexplorer --file-manager1` serves it: a small process without a window that D-Bus starts when
+an app asks, opens each request as a tab in the window used last (or a new window), and quits
+after two idle minutes. A file of your own takes it over from Dolphin's:
+
+```sh
+mkdir -p ~/.local/share/dbus-1/services
+cat > ~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service <<EOF
+[D-BUS Service]
+Name=org.freedesktop.FileManager1
+Exec=$HOME/.cargo/bin/fexplorer --file-manager1
+EOF
+busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
+```
+
+A Dolphin already serving it (`dolphin --daemon`) keeps it until it quits or you log in again.
+Remove the file to give it back to Dolphin.
 
 ## Keyboard shortcuts
 

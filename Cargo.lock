@@ -1346,6 +1346,7 @@ dependencies = [
  "tar",
  "trash",
  "w11ui",
+ "zbus",
  "zip",
 ]
 

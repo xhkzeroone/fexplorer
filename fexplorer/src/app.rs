@@ -87,6 +87,29 @@ fn start_loc(arg: Option<&str>) -> Loc {
     }
 }
 
+/// Tab cho các tham số `fexplorer …`: thư mục, hoặc thư mục chứa file với file được chọn sẵn
+/// (như `explorer /select`, cũng là `ShowItems` của FileManager1); các file cùng thư mục vào
+/// chung một tab. Không có tham số thì một tab ở nơi bắt đầu mặc định.
+fn start_tabs(args: &[String]) -> Vec<(Loc, Vec<PathBuf>)> {
+    let mut out: Vec<(Loc, Vec<PathBuf>)> = vec![];
+    for a in args {
+        let loc = start_loc(Some(a));
+        let p = PathBuf::from(a);
+        let pick = (a != THIS_PC_ARG && !p.is_dir() && p.exists()).then_some(p);
+        match out
+            .iter_mut()
+            .find(|(l, sel)| *l == loc && pick.is_some() && !sel.is_empty())
+        {
+            Some((_, sel)) => sel.extend(pick),
+            None => out.push((loc, pick.into_iter().collect())),
+        }
+    }
+    if out.is_empty() {
+        out.push((start_loc(None), vec![]));
+    }
+    out
+}
+
 fn loc_from_payload(s: &str) -> Loc {
     if s == THIS_PC_ARG {
         Loc::ThisPc
@@ -186,6 +209,20 @@ impl Tab {
     fn select_only(&mut self, p: PathBuf) {
         self.selected.clear();
         self.selected.insert(p);
+    }
+
+    /// Chọn các mục này (sau khi nạp) và cuộn tới mục đầu.
+    fn select_paths(&mut self, ps: &[PathBuf]) {
+        if ps.is_empty() {
+            return;
+        }
+        self.selected = ps.iter().cloned().collect();
+        let vis = self.visible();
+        if let Some(pos) = vis.iter().position(|&i| ps.contains(&self.entries[i].path)) {
+            self.anchor = Some(pos);
+            self.cursor = Some(pos);
+            self.scroll_to = Some(pos);
+        }
     }
 }
 
@@ -432,10 +469,7 @@ impl App {
         // cũng cài bộ nạp ảnh (icon theme, ảnh lớn được thu nhỏ trước khi lên GPU)
         w11ui::style::install(ctx, &w11ui::style::Options::default());
 
-        let mut locs: Vec<Loc> = starts.iter().map(|s| start_loc(Some(s))).collect();
-        if locs.is_empty() {
-            locs.push(start_loc(None));
-        }
+        let starts = start_tabs(&starts);
         let instance = match w11ui::instance::Instance::listen(crate::APP_ID, ctx) {
             Ok(i) => Some(i),
             Err(e) => {
@@ -456,7 +490,7 @@ impl App {
             pc_props: None,
             net: None,
             instance,
-            tabs: locs.into_iter().map(Tab::new).collect(),
+            tabs: starts.iter().map(|(l, _)| Tab::new(l.clone())).collect(),
             active: 0,
             view: view_saved(),
             sort: SortKey::Name,
@@ -501,8 +535,9 @@ impl App {
             open_with: None,
             chooser: None,
         };
-        for i in 0..app.tabs.len() {
+        for (i, (_, pick)) in starts.iter().enumerate() {
             app.reload_tab(i);
+            app.tabs[i].select_paths(pick);
         }
         app
     }
@@ -1796,15 +1831,11 @@ impl eframe::App for App {
         }
         if !asked.is_empty() {
             for args in asked {
-                let locs: Vec<Loc> = if args.is_empty() {
-                    vec![start_loc(None)]
-                } else {
-                    args.iter().map(|a| start_loc(Some(a))).collect()
-                };
-                for l in locs {
+                for (l, pick) in start_tabs(&args) {
                     self.tabs.push(Tab::new(l));
                     let i = self.tabs.len() - 1;
                     self.reload_tab(i);
+                    self.tabs[i].select_paths(&pick);
                     self.active = i;
                 }
             }
