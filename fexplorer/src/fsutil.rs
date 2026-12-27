@@ -351,7 +351,7 @@ fn trash_info_path(p: &Path) -> Option<PathBuf> {
     Some(trash_dir().parent()?.join("info").join(name))
 }
 
-fn percent_decode(s: &str) -> Vec<u8> {
+pub fn percent_decode(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

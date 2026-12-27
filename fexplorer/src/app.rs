@@ -72,6 +72,21 @@ fn loc_to_payload(l: &Loc) -> String {
 
 pub const THIS_PC_ARG: &str = "::this-pc";
 
+/// Nơi mở của một tham số dòng lệnh: This PC, thư mục, thư mục chứa file;
+/// không có (hoặc không tồn tại) thì nơi bắt đầu mặc định (This PC hoặc Home).
+fn start_loc(arg: Option<&str>) -> Loc {
+    let p = arg.map(PathBuf::from);
+    match p {
+        Some(p) if p.as_os_str() == THIS_PC_ARG => Loc::ThisPc,
+        Some(p) if p.is_dir() => Loc::Dir(p),
+        Some(p) if p.parent().is_some_and(|d| p.exists() && d.is_dir()) => {
+            Loc::Dir(p.parent().unwrap().to_path_buf())
+        }
+        _ if start_this_pc() => Loc::ThisPc,
+        _ => Loc::Dir(dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))),
+    }
+}
+
 fn loc_from_payload(s: &str) -> Loc {
     if s == THIS_PC_ARG {
         Loc::ThisPc
@@ -213,6 +228,8 @@ enum RowEv {
 }
 
 pub struct App {
+    /// nhận thư mục từ lần chạy `fexplorer …` sau
+    instance: Option<w11ui::instance::Instance>,
     tabs: Vec<Tab>,
     active: usize,
     view: ViewMode,
@@ -404,16 +421,21 @@ fn save_language(code: &str) {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, starts: Vec<String>) -> Self {
         let ctx = &cc.egui_ctx;
         // cũng cài bộ nạp ảnh (icon theme, ảnh lớn được thu nhỏ trước khi lên GPU)
         w11ui::style::install(ctx, &w11ui::style::Options::default());
 
-        let start_loc = match start {
-            Some(p) if p.as_os_str() == THIS_PC_ARG => Loc::ThisPc,
-            Some(p) if p.is_dir() => Loc::Dir(p),
-            _ if start_this_pc() => Loc::ThisPc,
-            _ => Loc::Dir(dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"))),
+        let mut locs: Vec<Loc> = starts.iter().map(|s| start_loc(Some(s))).collect();
+        if locs.is_empty() {
+            locs.push(start_loc(None));
+        }
+        let instance = match w11ui::instance::Instance::listen(crate::APP_ID, ctx) {
+            Ok(i) => Some(i),
+            Err(e) => {
+                eprintln!("instance: {e}");
+                None
+            }
         };
         let (job_tx, job_rx) = channel();
         let menu = match GlobalMenu::start(ctx) {
@@ -424,7 +446,8 @@ impl App {
             }
         };
         let mut app = App {
-            tabs: vec![Tab::new(start_loc)],
+            instance,
+            tabs: locs.into_iter().map(Tab::new).collect(),
             active: 0,
             view: view_saved(),
             sort: SortKey::Name,
@@ -469,7 +492,9 @@ impl App {
             open_with: None,
             chooser: None,
         };
-        app.reload_tab(0);
+        for i in 0..app.tabs.len() {
+            app.reload_tab(i);
+        }
         app
     }
 
@@ -1754,6 +1779,31 @@ impl eframe::App for App {
         }
         // System Settings đổi (decoration, màu nhấn, sáng/tối, icon theme) -> đổi theo ngay
         w11ui::sysconf::poll(&ctx);
+        // thư mục từ lần chạy `fexplorer …` sau: thành tab ở đây, đưa cửa sổ lên
+        let mut asked = vec![];
+        if let Some(inst) = &mut self.instance {
+            inst.set_focused(ctx.input(|i| i.focused));
+            asked = inst.poll();
+        }
+        if !asked.is_empty() {
+            for args in asked {
+                let locs: Vec<Loc> = if args.is_empty() {
+                    vec![start_loc(None)]
+                } else {
+                    args.iter().map(|a| start_loc(Some(a))).collect()
+                };
+                for l in locs {
+                    self.tabs.push(Tab::new(l));
+                    let i = self.tabs.len() - 1;
+                    self.reload_tab(i);
+                    self.active = i;
+                }
+            }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
         self.handle_dnd(&ctx);
         let tabs = &self.tabs;
         if let Some(o) = self.tabdrag.tick(&ctx, self.dnd.as_mut(), |id| {
@@ -3953,6 +4003,7 @@ fn spawn_window(payload: &str) {
     if let Ok(exe) = std::env::current_exe() {
         use std::os::unix::process::CommandExt;
         let _ = std::process::Command::new(exe)
+            .arg(crate::NEW_WINDOW_ARG)
             .arg(payload)
             .process_group(0)
             .spawn();

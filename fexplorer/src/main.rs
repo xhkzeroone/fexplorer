@@ -14,13 +14,47 @@ mod office;
 mod pins;
 mod preview;
 
+/// App id: Wayland app id, và thư mục chứa socket "một cửa sổ nhận".
+pub const APP_ID: &str = "fexplorer";
+/// Luôn mở cửa sổ mới (không thì thư mục mở thành tab trong cửa sổ dùng gần nhất).
+pub const NEW_WINDOW_ARG: &str = "--new-window";
+
 fn main() -> eframe::Result {
+    let mut new_window = false;
+    let mut starts: Vec<String> = vec![];
+    for a in std::env::args().skip(1) {
+        if a == NEW_WINDOW_ARG {
+            new_window = true;
+        } else if a == app::THIS_PC_ARG {
+            starts.push(a);
+        } else {
+            let p = match a.strip_prefix("file://") {
+                Some(u) => {
+                    use std::os::unix::ffi::OsStringExt;
+                    std::path::PathBuf::from(std::ffi::OsString::from_vec(fsutil::percent_decode(
+                        u,
+                    )))
+                }
+                None => fsutil::expand_tilde(&a),
+            };
+            starts.push(
+                std::path::absolute(&p)
+                    .unwrap_or(p)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    // mở thư mục khi đã có cửa sổ: thành tab ở cửa sổ dùng gần nhất;
+    // không tham số (Meta+E, launcher) thì luôn mở cửa sổ mới, như Windows
+    if !new_window && !starts.is_empty() && w11ui::instance::forward(APP_ID, &starts) {
+        return Ok(());
+    }
     app::init_language();
-    let start = std::env::args().nth(1).map(|a| fsutil::expand_tilde(&a));
-    let opts = w11ui::chrome::native_options("File Explorer", "fexplorer", [1200.0, 760.0]);
+    let opts = w11ui::chrome::native_options("File Explorer", APP_ID, [1200.0, 760.0]);
     eframe::run_native(
-        "fexplorer",
+        APP_ID,
         opts,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, start)))),
+        Box::new(move |cc| Ok(Box::new(app::App::new(cc, starts)))),
     )
 }

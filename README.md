@@ -48,7 +48,7 @@ Type=Application
 Name=File Explorer
 GenericName=File Manager
 Comment=Windows 11–style file manager
-Exec=fexplorer %f
+Exec=fexplorer %U
 Icon=system-file-manager
 Terminal=false
 Categories=System;FileManager;Utility;
@@ -56,6 +56,10 @@ MimeType=inode/directory;
 StartupWMClass=fexplorer
 X-KDE-Shortcuts=Meta+E
 ```
+
+`fexplorer DIR…` (also `file://` URLs, or a file: its folder) opens the folders as tabs in the
+window used last when one is open; `--new-window` always opens a window. Without arguments
+(Meta+E) it opens a new window, as on Windows.
 
 ## Keyboard shortcuts
 
