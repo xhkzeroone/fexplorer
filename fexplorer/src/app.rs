@@ -3422,24 +3422,12 @@ impl App {
                             ui.allocate_exact_size(vec2(240.0, 84.0), Sense::click());
                         let key = format!("dir:{}", p.display());
                         tile_bg(ui, rect, sel.as_ref() == Some(&key), resp.hovered());
-                        // cỡ icon như thư mục con ở chế độ Biểu tượng (64 px)
+                        // Windows 11 place icon, as in the sidebar and the file dialog's This PC
                         let fr = Rect::from_center_size(
                             pos2(rect.min.x + 42.0, rect.center().y),
-                            vec2(64.0, 64.0),
+                            vec2(48.0, 48.0),
                         );
-                        if !icons::paint_theme(ui, fr, icons::theme_names(icon)) {
-                            icons::paint_folder(ui.painter(), fr);
-                            let badge = Rect::from_center_size(
-                                fr.center() + vec2(0.0, 7.0),
-                                vec2(24.0, 24.0),
-                            );
-                            icons::paint(
-                                ui.painter(),
-                                badge,
-                                icon,
-                                Color32::from_rgb(0x7A, 0x52, 0x00),
-                            );
-                        }
+                        icons::place(ui, fr, icon);
                         // chỉ tên; đường dẫn để ở tooltip cho đỡ rối
                         ui.painter().text(
                             pos2(rect.min.x + 84.0, rect.center().y),

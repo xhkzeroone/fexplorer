@@ -59,7 +59,8 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     app::init_language();
-    let opts = w11ui::chrome::native_options("File Explorer", APP_ID, [1200.0, 760.0]);
+    // wide enough for three drive tiles (320) in one row on This PC, next to the sidebar
+    let opts = w11ui::chrome::native_options("File Explorer", APP_ID, [1240.0, 760.0]);
     eframe::run_native(
         APP_ID,
         opts,
