@@ -2093,7 +2093,7 @@ impl App {
                     title,
                     tooltip: tip.as_deref(),
                     icon: if *pc {
-                        TabIcon::Line(Icon::Pc, None)
+                        TabIcon::Place(Icon::Pc)
                     } else {
                         TabIcon::Folder
                     },
@@ -2587,87 +2587,75 @@ impl App {
 
     fn status_bar(&mut self, ui: &mut Ui, out: &mut Vec<Action>) {
         let now = ui.input(|i| i.time);
-        // StatusBar: 30 high, 12 in, small text, groups 12 apart with a 1 × 16 line
-        egui::Panel::bottom("status")
-            .exact_size(w11ui::tokens::STATUSBAR_H)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(w11ui::style::title_fill(ui.visuals()))
-                    .inner_margin(w11ui::tokens::margin_status()),
-            )
-            .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_12;
-                    ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
-                    let t = &self.tabs[self.active];
-                    if t.loc != Loc::ThisPc {
-                        let n = t.visible().len();
-                        ui.label(tr!("status.items", n = n));
-                        if !t.selected.is_empty() {
-                            w11ui::tokens::vsep(ui);
-                            let sz: u64 = t
-                                .entries
-                                .iter()
-                                .filter(|e| t.selected.contains(&e.path) && !e.is_dir)
-                                .map(|e| e.size)
-                                .sum();
-                            let mut s = tr!("status.selected", n = t.selected.len());
-                            if sz > 0 {
-                                s += &format!("  {}", fsutil::human_size(sz));
-                            }
-                            ui.label(s);
-                        }
+        // StatusBar (shared): 32 high, 12 in, small text, groups 12 apart with a 1 × 16 line
+        w11ui::chrome::status_bar(ui, "status", |ui| {
+            let t = &self.tabs[self.active];
+            if t.loc != Loc::ThisPc {
+                let n = t.visible().len();
+                ui.label(tr!("status.items", n = n));
+                if !t.selected.is_empty() {
+                    w11ui::tokens::vsep(ui);
+                    let sz: u64 = t
+                        .entries
+                        .iter()
+                        .filter(|e| t.selected.contains(&e.path) && !e.is_dir)
+                        .map(|e| e.size)
+                        .sum();
+                    let mut s = tr!("status.selected", n = t.selected.len());
+                    if sz > 0 {
+                        s += &format!("  {}", fsutil::human_size(sz));
                     }
-                    if self.busy > 0 {
-                        w11ui::tokens::vsep(ui);
-                        ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_SM));
-                        ui.label(tr!("status.working"));
-                    }
-                    if let Some((msg, at)) = &self.status {
-                        if now - at < 5.0 {
-                            w11ui::tokens::vsep(ui);
-                            ui.label(
-                                RichText::new(msg)
-                                    .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
-                            );
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_2;
-                        if icons::button(
-                            ui,
-                            Icon::ViewIcons,
-                            &format!("{} (Ctrl+2)", tr!("act.large_icons")),
-                            self.view == ViewMode::Icons,
-                        )
-                        .clicked()
-                        {
-                            out.push(Action::ViewIcons);
-                        }
-                        if icons::button(
-                            ui,
-                            Icon::ViewTree,
-                            &format!("{} (Ctrl+3)", tr!("act.tree")),
-                            self.view == ViewMode::Tree,
-                        )
-                        .clicked()
-                        {
-                            out.push(Action::ViewTree);
-                        }
-                        if icons::button(
-                            ui,
-                            Icon::ViewDetails,
-                            &format!("{} (Ctrl+1)", tr!("act.details")),
-                            self.view == ViewMode::Details,
-                        )
-                        .clicked()
-                        {
-                            out.push(Action::ViewDetails);
-                        }
-                    });
-                });
+                    ui.label(s);
+                }
+            }
+            if self.busy > 0 {
+                w11ui::tokens::vsep(ui);
+                ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_SM));
+                ui.label(tr!("status.working"));
+            }
+            if let Some((msg, at)) = &self.status {
+                if now - at < 5.0 {
+                    w11ui::tokens::vsep(ui);
+                    ui.label(
+                        RichText::new(msg)
+                            .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
+                    );
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_2;
+                if icons::status_button(
+                    ui,
+                    Icon::ViewIcons,
+                    &format!("{} (Ctrl+2)", tr!("act.large_icons")),
+                    self.view == ViewMode::Icons,
+                )
+                .clicked()
+                {
+                    out.push(Action::ViewIcons);
+                }
+                if icons::status_button(
+                    ui,
+                    Icon::ViewTree,
+                    &format!("{} (Ctrl+3)", tr!("act.tree")),
+                    self.view == ViewMode::Tree,
+                )
+                .clicked()
+                {
+                    out.push(Action::ViewTree);
+                }
+                if icons::status_button(
+                    ui,
+                    Icon::ViewDetails,
+                    &format!("{} (Ctrl+1)", tr!("act.details")),
+                    self.view == ViewMode::Details,
+                )
+                .clicked()
+                {
+                    out.push(Action::ViewDetails);
+                }
             });
+        });
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
