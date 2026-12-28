@@ -38,6 +38,8 @@ for `.7z`, `.rar`, `.tar.xz/.zst/.bz2`, `.deb`, `.rpm` and `.cab` listings. Shif
 
 ```sh
 cargo install --path fexplorer
+install -Dm644 fexplorer/assets/fexplorer.svg ~/.local/share/icons/hicolor/scalable/apps/fexplorer.svg
+install -Dm644 fexplorer/assets/fexplorer-16.svg ~/.local/share/icons/hicolor/16x16/apps/fexplorer.svg
 ```
 
 Then a `~/.local/share/applications/fexplorer.desktop` such as:
@@ -49,7 +51,7 @@ Name=File Explorer
 GenericName=File Manager
 Comment=Windows 11–style file manager
 Exec=fexplorer %U
-Icon=system-file-manager
+Icon=fexplorer
 Terminal=false
 Categories=System;FileManager;Utility;
 MimeType=inode/directory;

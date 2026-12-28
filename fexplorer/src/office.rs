@@ -2005,8 +2005,11 @@ fn archive_inner(ui: &mut Ui, a: &Archive, max: egui::Vec2, compact: bool) {
                 let (rect, resp) =
                     ui.allocate_exact_size(vec2(ui.available_width(), row_h), egui::Sense::hover());
                 if resp.hovered() {
-                    ui.painter()
-                        .rect_filled(rect, 4.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    ui.painter().rect_filled(
+                        rect,
+                        4.0,
+                        w11ui::tokens::colors(ui.visuals()).subtle_hover,
+                    );
                 }
                 let x = rect.min.x + 6.0 + depth as f32 * 18.0;
                 let ir = Rect::from_center_size(pos2(x + 8.0, rect.center().y), vec2(16.0, 16.0));

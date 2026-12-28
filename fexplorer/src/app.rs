@@ -1450,15 +1450,55 @@ fn mii(
 }
 
 /// Menu button with the application's icon (from the icon theme) when available.
-fn app_button(ui: &mut Ui, icon: Option<&str>, label: String) -> egui::Response {
-    let img = match icon.and_then(xdg::icon_uri_ready) {
-        Some(uri) => egui::Image::new(uri),
-        None => egui::Image::new(egui::include_image!("../assets/app.svg")),
-    };
-    ui.add(egui::Button::image_and_text(
-        img.fit_to_exact_size(vec2(16.0, 16.0)),
-        label,
-    ))
+/// ListRow of the Open with list: 28 high, 8 in, icon 16, text 8 after it; selected = accent_tint.
+fn app_row(ui: &mut Ui, icon: Option<&str>, label: &str, selected: bool) -> egui::Response {
+    use w11ui::tokens as tk;
+    let (rect, resp) =
+        ui.allocate_exact_size(vec2(ui.available_width(), tk::ROW_H), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let c = tk::colors(ui.visuals());
+        let fill = if selected {
+            Some(c.accent_tint)
+        } else {
+            icons::subtle_fill(ui, &resp, false)
+        };
+        if let Some(f) = fill {
+            ui.painter().rect_filled(rect, tk::RADIUS_MD, f);
+        }
+        let ir = Rect::from_min_size(
+            pos2(
+                rect.min.x + tk::SPACE_8,
+                rect.center().y - tk::ICON_MD / 2.0,
+            ),
+            vec2(tk::ICON_MD, tk::ICON_MD),
+        );
+        let img = match icon.and_then(xdg::icon_uri_ready) {
+            Some(uri) => egui::Image::new(uri),
+            None => egui::Image::new(egui::include_image!("../assets/app.svg")),
+        };
+        img.paint_at(ui, ir);
+        let font = FontId::proportional(tk::TEXT_BODY);
+        let x = ir.max.x + tk::SPACE_8;
+        let g = ui.painter().layout(
+            label.to_string(),
+            font,
+            if selected {
+                c.text_strong
+            } else {
+                c.text_primary
+            },
+            (rect.max.x - tk::SPACE_8 - x).max(0.0),
+        );
+        ui.painter().with_clip_rect(rect).galley(
+            pos2(x, rect.center().y - g.size().y / 2.0),
+            g,
+            c.text_primary,
+        );
+        if resp.has_focus() {
+            tk::paint_focus(ui, rect, tk::RADIUS_MD);
+        }
+    }
+    resp
 }
 
 fn open_with_menu(ui: &mut Ui, db: &AppDb, paths: &[PathBuf], req: &mut Option<OwReq>) {
@@ -1979,14 +2019,27 @@ impl eframe::App for App {
         let preview_fits = ctx.content_rect().width() >= 860.0;
         if self.show_preview && preview_fits {
             let multi = self.tab().selected.len();
+            // right pane: inset 12 (INSET_PANE)
             egui::Panel::right("preview")
                 .resizable(true)
                 .default_size(300.0)
                 .size_range(220.0..=600.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(ui.visuals().panel_fill)
+                        .inner_margin(w11ui::tokens::margin_pane()),
+                )
                 .show(ui, |ui| self.previewer.pane_ui(ui, multi));
         }
 
-        egui::CentralPanel::default_margins().show(ui, |ui| self.content(ui, &mut out, &st));
+        // content pane: inset 12
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(w11ui::tokens::margin_pane()),
+            )
+            .show(ui, |ui| self.content(ui, &mut out, &st));
 
         self.dialogs(&ctx);
 
@@ -2040,7 +2093,7 @@ impl App {
                     title,
                     tooltip: tip.as_deref(),
                     icon: if *pc {
-                        TabIcon::Line(Icon::Pc, icons::accent_of(Icon::Pc))
+                        TabIcon::Line(Icon::Pc, None)
                     } else {
                         TabIcon::Folder
                     },
@@ -2094,173 +2147,196 @@ impl App {
     fn nav_bar(&mut self, ui: &mut Ui, out: &mut Vec<Action>) {
         let focus_search = std::mem::take(&mut self.focus_search);
         let mut nav: Option<Loc> = None;
-        egui::Panel::top("nav").show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let t = &self.tabs[self.active];
-                ui.add_enabled_ui(!t.back.is_empty(), |ui| {
-                    if icons::button(
-                        ui,
-                        Icon::Back,
-                        &format!("{} (Alt+←)", tr!("act.back")),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        out.push(Action::Back);
-                    }
-                });
-                ui.add_enabled_ui(!t.fwd.is_empty(), |ui| {
-                    if icons::button(
-                        ui,
-                        Icon::Forward,
-                        &format!("{} (Alt+→)", tr!("act.forward")),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        out.push(Action::Forward);
-                    }
-                });
-                ui.add_enabled_ui(t.loc != Loc::ThisPc, |ui| {
-                    if icons::button(ui, Icon::Up, &format!("{} (Alt+↑)", tr!("act.up")), false)
+        // Toolbar: 36 high, 8 left (the sidebar's inset) / 12 right; icon buttons 2 apart
+        egui::Panel::top("nav")
+            .exact_size(w11ui::tokens::TOOLBAR_H)
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(w11ui::tokens::margin_bar()),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_2;
+                    let t = &self.tabs[self.active];
+                    ui.add_enabled_ui(!t.back.is_empty(), |ui| {
+                        if icons::button(
+                            ui,
+                            Icon::Back,
+                            &format!("{} (Alt+←)", tr!("act.back")),
+                            false,
+                        )
                         .clicked()
-                    {
-                        out.push(Action::Up);
-                    }
-                });
-                if icons::button(
-                    ui,
-                    Icon::Refresh,
-                    &format!("{} (F5)", tr!("act.refresh")),
-                    false,
-                )
-                .clicked()
-                {
-                    out.push(Action::Refresh);
-                }
-
-                let search_w = 240.0;
-                let addr_w = (ui.available_width() - search_w - 12.0).max(160.0);
-                let t = &mut self.tabs[self.active];
-                let h = 30.0;
-                if let Some(text) = &mut t.address {
-                    let resp = ui.add_sized([addr_w, h], |ui: &mut Ui| {
-                        let o = TextEdit::singleline(text)
-                            .id(Id::unique("address"))
-                            .align(Align2::LEFT_CENTER)
-                            .show(ui);
-                        textinput::field(ui, &o, text);
-                        o.response.response
-                    });
-                    if t.address_focus {
-                        resp.request_focus();
-                        t.address_focus = false;
-                    }
-                    if resp.lost_focus() {
-                        if ui.input(|i| i.key_pressed(Key::Enter)) {
-                            let p = fsutil::expand_tilde(text.trim());
-                            if text.trim().is_empty() {
-                                nav = Some(Loc::ThisPc);
-                            } else if p.is_dir() {
-                                nav = Some(Loc::Dir(p));
-                            } else if p.exists() {
-                                let _ = open::that_detached(&p);
-                            } else {
-                                self.errors.push(tr!("err.not_found", path = p.display()));
-                            }
+                        {
+                            out.push(Action::Back);
                         }
-                        t.address = None;
+                    });
+                    ui.add_enabled_ui(!t.fwd.is_empty(), |ui| {
+                        if icons::button(
+                            ui,
+                            Icon::Forward,
+                            &format!("{} (Alt+→)", tr!("act.forward")),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            out.push(Action::Forward);
+                        }
+                    });
+                    ui.add_enabled_ui(t.loc != Loc::ThisPc, |ui| {
+                        if icons::button(ui, Icon::Up, &format!("{} (Alt+↑)", tr!("act.up")), false)
+                            .clicked()
+                        {
+                            out.push(Action::Up);
+                        }
+                    });
+                    if icons::button(
+                        ui,
+                        Icon::Refresh,
+                        &format!("{} (F5)", tr!("act.refresh")),
+                        false,
+                    )
+                    .clicked()
+                    {
+                        out.push(Action::Refresh);
                     }
-                } else {
-                    let frame = egui::Frame::new()
-                        .fill(ui.visuals().extreme_bg_color)
-                        .stroke(ui.visuals().widgets.inactive.bg_stroke)
-                        .corner_radius(5)
-                        .inner_margin(egui::Margin::symmetric(6, 0));
-                    frame.show(ui, |ui| {
-                        ui.set_width(addr_w - 14.0);
-                        ui.set_height(h - 2.0);
-                        ui.horizontal_centered(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
-                            let crumbs = breadcrumbs(&t.loc);
-                            let muted = ui.visuals().weak_text_color();
-                            for (i, (label, loc)) in crumbs.iter().enumerate() {
-                                if i > 0 {
-                                    let (r, _) =
-                                        ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                                    icons::paint(
-                                        ui.painter(),
-                                        r.shrink(3.0),
-                                        Icon::ChevronRight,
-                                        muted,
-                                    );
+
+                    // 8 to the address, 8 between it and the search box (SearchBox 240)
+                    ui.add_space(w11ui::tokens::SPACE_6);
+                    ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_8;
+                    let search_w = 240.0;
+                    let addr_w =
+                        (ui.available_width() - search_w - w11ui::tokens::SPACE_8).max(160.0);
+                    let t = &mut self.tabs[self.active];
+                    let h = w11ui::tokens::CONTROL_H;
+                    if let Some(text) = &mut t.address {
+                        let resp = ui.add_sized([addr_w, h], |ui: &mut Ui| {
+                            let o = TextEdit::singleline(text)
+                                .id(Id::unique("address"))
+                                .align(Align2::LEFT_CENTER)
+                                .show(ui);
+                            textinput::field(ui, &o, text);
+                            o.response.response
+                        });
+                        if t.address_focus {
+                            resp.request_focus();
+                            t.address_focus = false;
+                        }
+                        if resp.lost_focus() {
+                            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                                let p = fsutil::expand_tilde(text.trim());
+                                if text.trim().is_empty() {
+                                    nav = Some(Loc::ThisPc);
+                                } else if p.is_dir() {
+                                    nav = Some(Loc::Dir(p));
+                                } else if p.exists() {
+                                    let _ = open::that_detached(&p);
                                 } else {
-                                    let (r, _) =
-                                        ui.allocate_exact_size(vec2(22.0, 16.0), Sense::hover());
-                                    let ir = Rect::from_center_size(r.center(), vec2(16.0, 16.0));
-                                    match loc {
-                                        Loc::ThisPc => icons::place(ui, ir, Icon::Pc),
-                                        Loc::Dir(d) => match special_dir(d) {
-                                            Some(i) => icons::place(ui, ir, i),
-                                            None => icons::folder(ui, ir),
-                                        },
+                                    self.errors.push(tr!("err.not_found", path = p.display()));
+                                }
+                            }
+                            t.address = None;
+                        }
+                    } else {
+                        let frame = egui::Frame::new()
+                            .fill(ui.visuals().extreme_bg_color)
+                            .stroke(ui.visuals().widgets.inactive.bg_stroke)
+                            .corner_radius(w11ui::tokens::radius_md())
+                            .inner_margin(egui::Margin::symmetric(6, 0));
+                        frame.show(ui, |ui| {
+                            ui.set_width(addr_w - 14.0);
+                            ui.set_height(h - 2.0);
+                            ui.horizontal_centered(|ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                let crumbs = breadcrumbs(&t.loc);
+                                let muted = ui.visuals().weak_text_color();
+                                for (i, (label, loc)) in crumbs.iter().enumerate() {
+                                    if i > 0 {
+                                        // chevron 10 between the crumbs
+                                        let (r, _) = ui
+                                            .allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                                        icons::paint(
+                                            ui.painter(),
+                                            Rect::from_center_size(
+                                                r.center(),
+                                                vec2(
+                                                    w11ui::tokens::ICON_XS,
+                                                    w11ui::tokens::ICON_XS,
+                                                ),
+                                            ),
+                                            Icon::ChevronRight,
+                                            muted,
+                                        );
+                                    } else {
+                                        let (r, _) = ui
+                                            .allocate_exact_size(vec2(22.0, 16.0), Sense::hover());
+                                        let ir =
+                                            Rect::from_center_size(r.center(), vec2(16.0, 16.0));
+                                        match loc {
+                                            Loc::ThisPc => icons::place(ui, ir, Icon::Pc),
+                                            Loc::Dir(d) => match special_dir(d) {
+                                                Some(i) => icons::place(ui, ir, i),
+                                                None => icons::folder(ui, ir),
+                                            },
+                                        }
+                                    }
+                                    if ui
+                                        .add(w11ui::button::subtle(label.as_str()).compact())
+                                        .clicked()
+                                    {
+                                        nav = Some(loc.clone());
                                     }
                                 }
-                                if ui
-                                    .add(
-                                        egui::Button::new(label.as_str())
-                                            .frame_when_inactive(false),
-                                    )
-                                    .clicked()
-                                {
-                                    nav = Some(loc.clone());
+                                let rest = ui.allocate_response(
+                                    vec2(ui.available_width(), h - 4.0),
+                                    Sense::click(),
+                                );
+                                if rest.clicked() {
+                                    out.push(Action::FocusAddress);
                                 }
-                            }
-                            let rest = ui.allocate_response(
-                                vec2(ui.available_width(), h - 4.0),
-                                Sense::click(),
-                            );
-                            if rest.clicked() {
-                                out.push(Action::FocusAddress);
-                            }
+                            });
                         });
-                    });
-                }
+                    }
 
-                let hint = tr!("place.search_in", name = t.loc.title());
-                let search = &mut t.search;
-                let resp = ui.add_sized([search_w, h], |ui: &mut Ui| {
-                    let o = TextEdit::singleline(search)
-                        .id(Id::unique("search"))
-                        .hint_text(hint)
-                        .align(Align2::LEFT_CENTER)
-                        .show(ui);
-                    textinput::field(ui, &o, search);
-                    o.response.response
+                    let hint = tr!("place.search_in", name = t.loc.title());
+                    let search = &mut t.search;
+                    let resp = ui.add_sized([search_w, h], |ui: &mut Ui| {
+                        // SearchBox: the search icon 14 at 8 from the left, the text from 28
+                        let o = TextEdit::singleline(search)
+                            .id(Id::unique("search"))
+                            .hint_text(hint)
+                            .margin(egui::Margin {
+                                left: 28,
+                                right: 8,
+                                top: 0,
+                                bottom: 0,
+                            })
+                            .align(Align2::LEFT_CENTER)
+                            .show(ui);
+                        textinput::field(ui, &o, search);
+                        o.response.response
+                    });
+                    {
+                        let r = Rect::from_min_size(
+                            pos2(resp.rect.min.x + 8.0, resp.rect.center().y - 7.0),
+                            vec2(w11ui::tokens::ICON_SM, w11ui::tokens::ICON_SM),
+                        );
+                        icons::paint(
+                            ui.painter(),
+                            r,
+                            Icon::Search,
+                            w11ui::tokens::colors(ui.visuals()).text_secondary,
+                        );
+                    }
+                    if focus_search {
+                        resp.request_focus();
+                    }
+                    if resp.changed() {
+                        t.selected.clear();
+                        t.cursor = None;
+                    }
                 });
-                {
-                    let r = Rect::from_center_size(
-                        pos2(resp.rect.max.x - 14.0, resp.rect.center().y),
-                        vec2(14.0, 14.0),
-                    );
-                    icons::paint(
-                        ui.painter(),
-                        r,
-                        Icon::Search,
-                        ui.visuals().weak_text_color(),
-                    );
-                }
-                if focus_search {
-                    resp.request_focus();
-                }
-                if resp.changed() {
-                    t.selected.clear();
-                    t.cursor = None;
-                }
             });
-            ui.add_space(4.0);
-        });
         if let Some(l) = nav {
             self.nav_to = Some(l);
         }
@@ -2268,302 +2344,330 @@ impl App {
 
     fn command_bar(&mut self, ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
         use Action::*;
-        egui::Panel::top("cmd").show(ui, |ui| {
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(st.in_dir, |ui| {
-                    let r = icons::text_button(ui, Icon::Plus, &*tr!("act.new"), true);
-                    egui::Popup::menu(&r).show(|ui| {
-                        ui.set_min_width(200.0);
-                        mi(
-                            ui,
-                            out,
-                            &*tr!("act.folder"),
-                            "Ctrl+Shift+N",
-                            NewFolder,
-                            true,
-                        );
-                        mi(ui, out, &*tr!("act.text_document"), "", NewFile, true);
+        // Command bar: 36 high, the toolbar's insets; buttons 2 apart, groups split by 1 × 16
+        egui::Panel::top("cmd")
+            .exact_size(w11ui::tokens::TOOLBAR_H)
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(w11ui::tokens::margin_bar()),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_2;
+                    let group_sep = |ui: &mut Ui| {
+                        ui.add_space(w11ui::tokens::SPACE_4);
+                        w11ui::tokens::vsep(ui);
+                        ui.add_space(w11ui::tokens::SPACE_4);
+                    };
+                    ui.add_enabled_ui(st.in_dir, |ui| {
+                        let r = icons::text_button(ui, Icon::Plus, &*tr!("act.new"), true);
+                        egui::Popup::menu(&r).show(|ui| {
+                            ctxmenu::begin(ui);
+                            ui.set_min_width(200.0);
+                            mi(
+                                ui,
+                                out,
+                                &*tr!("act.folder"),
+                                "Ctrl+Shift+N",
+                                NewFolder,
+                                true,
+                            );
+                            mi(ui, out, &*tr!("act.text_document"), "", NewFile, true);
+                        });
                     });
-                });
-                ui.separator();
-                let sel = st.has_selection;
-                ui.add_enabled_ui(sel, |ui| {
-                    if icons::button(
-                        ui,
-                        Icon::Cut,
-                        &format!("{} (Ctrl+X)", tr!("act.cut")),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        out.push(Cut);
-                    }
-                    if icons::button(
-                        ui,
-                        Icon::Copy,
-                        &format!("{} (Ctrl+C)", tr!("act.copy")),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        out.push(Copy);
-                    }
-                });
-                ui.add_enabled_ui(st.can_paste && st.in_dir, |ui| {
-                    if icons::button(
-                        ui,
-                        Icon::Paste,
-                        &format!("{} (Ctrl+V)", tr!("act.paste")),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        out.push(Paste);
-                    }
-                });
-                ui.add_enabled_ui(st.single_selection, |ui| {
-                    if icons::button(
-                        ui,
-                        Icon::Rename,
-                        &format!("{} (F2)", tr!("act.rename")),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        out.push(Rename);
-                    }
-                });
-                ui.add_enabled_ui(sel, |ui| {
-                    if icons::button(
-                        ui,
-                        Icon::Delete,
-                        &format!("{} (Delete)", tr!("act.delete_short")),
-                        false,
-                    )
-                    .clicked()
-                    {
-                        out.push(Delete);
-                    }
-                });
-                ui.separator();
-                if st.in_trash {
-                    if ui
-                        .add_enabled_ui(!st.trash_empty, |ui| {
-                            icons::text_button(ui, Icon::Trash, &tr!("act.empty_trash"), false)
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        out.push(EmptyTrash);
-                    }
-                    if ui
-                        .add_enabled_ui(st.can_restore, |ui| {
-                            icons::text_button(ui, Icon::Back, &tr!("act.restore"), false)
-                        })
-                        .inner
-                        .clicked()
-                    {
-                        out.push(Restore);
-                    }
-                    ui.separator();
-                }
-                let r = icons::text_button(ui, Icon::Sort, &*tr!("act.sort"), true);
-                egui::Popup::menu(&r).show(|ui| {
-                    ui.set_min_width(180.0);
-                    sort_menu(ui, out, st);
-                });
-                let vi = match st.view {
-                    ViewMode::Icons => Icon::ViewIcons,
-                    ViewMode::Tree => Icon::ViewTree,
-                    ViewMode::Details => Icon::ViewDetails,
-                };
-                let r = icons::text_button(ui, vi, &*tr!("act.view"), true);
-                egui::Popup::menu(&r).show(|ui| {
-                    ui.set_min_width(200.0);
-                    if ui
-                        .radio(st.view == ViewMode::Details, &*tr!("act.details"))
-                        .clicked()
-                    {
-                        out.push(ViewDetails);
-                        ui.close();
-                    }
-                    if ui
-                        .radio(st.view == ViewMode::Tree, &*tr!("act.tree"))
-                        .clicked()
-                    {
-                        out.push(ViewTree);
-                        ui.close();
-                    }
-                    if ui
-                        .radio(st.view == ViewMode::Icons, &*tr!("act.large_icons"))
-                        .clicked()
-                    {
-                        out.push(ViewIcons);
-                        ui.close();
-                    }
-                    ui.separator();
-                    let mut p = st.preview;
-                    if ui.checkbox(&mut p, &*tr!("act.preview_pane")).clicked() {
-                        out.push(TogglePreview);
-                    }
-                    let mut h = st.hidden;
-                    if ui.checkbox(&mut h, &*tr!("act.hidden_items")).clicked() {
-                        out.push(ToggleHidden);
-                    }
-                });
-                let r = icons::button(ui, Icon::More, &*tr!("act.more"), false);
-                egui::Popup::menu(&r).show(|ui| {
-                    ui.set_min_width(230.0);
-                    mi(ui, out, &*tr!("act.select_all"), "Ctrl+A", SelectAll, true);
-                    mi(ui, out, &*tr!("act.select_none"), "Esc", SelectNone, sel);
-                    mi(
-                        ui,
-                        out,
-                        &*tr!("act.invert_selection"),
-                        "Ctrl+I",
-                        InvertSelection,
-                        true,
-                    );
-                    ui.separator();
-                    mi(
-                        ui,
-                        out,
-                        &*tr!("act.copy_path"),
-                        "Ctrl+Shift+C",
-                        CopyPath,
-                        true,
-                    );
-                    mi(
-                        ui,
-                        out,
-                        &*tr!("act.open_terminal"),
-                        "Shift+F4",
-                        OpenTerminal,
-                        st.in_dir,
-                    );
-                    mi(
-                        ui,
-                        out,
-                        &*tr!("act.properties"),
-                        "Alt+Enter",
-                        Properties,
-                        true,
-                    );
-                    ui.separator();
-                    ctxmenu::submenu(ui, None, &tr!("act.open_to"), |ui| {
-                        ctxmenu::begin(ui);
-                        if ctxmenu::check(ui, st.start_this_pc, &tr!("place.this_pc")).clicked() {
-                            out.push(SetStartThisPc(true));
-                            ui.close();
-                        }
-                        if ctxmenu::check(ui, !st.start_this_pc, &tr!("place.home")).clicked() {
-                            out.push(SetStartThisPc(false));
-                            ui.close();
-                        }
-                    });
-                    ui.separator();
-                    mi(ui, out, &*tr!("act.shortcuts"), "", Shortcuts, true);
-                    mi(ui, out, &*tr!("act.about"), "", About, true);
-                });
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icons::button(
-                        ui,
-                        Icon::PreviewPane,
-                        &format!("{} (Alt+P)", tr!("act.preview_pane")),
-                        st.preview,
-                    )
-                    .clicked()
-                    {
-                        out.push(TogglePreview);
-                    }
+                    group_sep(ui);
+                    let sel = st.has_selection;
                     ui.add_enabled_ui(sel, |ui| {
                         if icons::button(
                             ui,
-                            Icon::Eye,
-                            &format!("{} (Space)", tr!("act.quick_look")),
-                            self.quicklook,
+                            Icon::Cut,
+                            &format!("{} (Ctrl+X)", tr!("act.cut")),
+                            false,
                         )
                         .clicked()
                         {
-                            out.push(QuickLook);
+                            out.push(Cut);
                         }
+                        if icons::button(
+                            ui,
+                            Icon::Copy,
+                            &format!("{} (Ctrl+C)", tr!("act.copy")),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            out.push(Copy);
+                        }
+                    });
+                    ui.add_enabled_ui(st.can_paste && st.in_dir, |ui| {
+                        if icons::button(
+                            ui,
+                            Icon::Paste,
+                            &format!("{} (Ctrl+V)", tr!("act.paste")),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            out.push(Paste);
+                        }
+                    });
+                    ui.add_enabled_ui(st.single_selection, |ui| {
+                        if icons::button(
+                            ui,
+                            Icon::Rename,
+                            &format!("{} (F2)", tr!("act.rename")),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            out.push(Rename);
+                        }
+                    });
+                    ui.add_enabled_ui(sel, |ui| {
+                        if icons::button(
+                            ui,
+                            Icon::Delete,
+                            &format!("{} (Delete)", tr!("act.delete_short")),
+                            false,
+                        )
+                        .clicked()
+                        {
+                            out.push(Delete);
+                        }
+                    });
+                    group_sep(ui);
+                    if st.in_trash {
+                        if ui
+                            .add_enabled_ui(!st.trash_empty, |ui| {
+                                icons::text_button(ui, Icon::Trash, &tr!("act.empty_trash"), false)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            out.push(EmptyTrash);
+                        }
+                        if ui
+                            .add_enabled_ui(st.can_restore, |ui| {
+                                icons::text_button(ui, Icon::Back, &tr!("act.restore"), false)
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            out.push(Restore);
+                        }
+                        group_sep(ui);
+                    }
+                    let r = icons::text_button(ui, Icon::Sort, &*tr!("act.sort"), true);
+                    egui::Popup::menu(&r).show(|ui| {
+                        ui.set_min_width(180.0);
+                        sort_menu(ui, out, st);
+                    });
+                    let vi = match st.view {
+                        ViewMode::Icons => Icon::ViewIcons,
+                        ViewMode::Tree => Icon::ViewTree,
+                        ViewMode::Details => Icon::ViewDetails,
+                    };
+                    let r = icons::text_button(ui, vi, &*tr!("act.view"), true);
+                    egui::Popup::menu(&r).show(|ui| {
+                        ctxmenu::begin(ui);
+                        ui.set_min_width(200.0);
+                        for (on, label, a) in [
+                            (
+                                st.view == ViewMode::Details,
+                                tr!("act.details"),
+                                ViewDetails,
+                            ),
+                            (st.view == ViewMode::Tree, tr!("act.tree"), ViewTree),
+                            (
+                                st.view == ViewMode::Icons,
+                                tr!("act.large_icons"),
+                                ViewIcons,
+                            ),
+                        ] {
+                            if ctxmenu::check(ui, on, &label).clicked() {
+                                out.push(a);
+                                ui.close();
+                            }
+                        }
+                        ctxmenu::separator(ui);
+                        if ctxmenu::check(ui, st.preview, &tr!("act.preview_pane")).clicked() {
+                            out.push(TogglePreview);
+                            ui.close();
+                        }
+                        if ctxmenu::check(ui, st.hidden, &tr!("act.hidden_items")).clicked() {
+                            out.push(ToggleHidden);
+                            ui.close();
+                        }
+                    });
+                    let r = icons::button(ui, Icon::More, &*tr!("act.more"), false);
+                    egui::Popup::menu(&r).show(|ui| {
+                        ctxmenu::begin(ui);
+                        ui.set_min_width(230.0);
+                        mi(ui, out, &*tr!("act.select_all"), "Ctrl+A", SelectAll, true);
+                        mi(ui, out, &*tr!("act.select_none"), "Esc", SelectNone, sel);
+                        mi(
+                            ui,
+                            out,
+                            &*tr!("act.invert_selection"),
+                            "Ctrl+I",
+                            InvertSelection,
+                            true,
+                        );
+                        ctxmenu::separator(ui);
+                        mi(
+                            ui,
+                            out,
+                            &*tr!("act.copy_path"),
+                            "Ctrl+Shift+C",
+                            CopyPath,
+                            true,
+                        );
+                        mi(
+                            ui,
+                            out,
+                            &*tr!("act.open_terminal"),
+                            "Shift+F4",
+                            OpenTerminal,
+                            st.in_dir,
+                        );
+                        mi(
+                            ui,
+                            out,
+                            &*tr!("act.properties"),
+                            "Alt+Enter",
+                            Properties,
+                            true,
+                        );
+                        ctxmenu::separator(ui);
+                        ctxmenu::submenu(ui, None, &tr!("act.open_to"), |ui| {
+                            ctxmenu::begin(ui);
+                            if ctxmenu::check(ui, st.start_this_pc, &tr!("place.this_pc")).clicked()
+                            {
+                                out.push(SetStartThisPc(true));
+                                ui.close();
+                            }
+                            if ctxmenu::check(ui, !st.start_this_pc, &tr!("place.home")).clicked() {
+                                out.push(SetStartThisPc(false));
+                                ui.close();
+                            }
+                        });
+                        ctxmenu::separator(ui);
+                        mi(ui, out, &*tr!("act.shortcuts"), "", Shortcuts, true);
+                        mi(ui, out, &*tr!("act.about"), "", About, true);
+                    });
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icons::button(
+                            ui,
+                            Icon::PreviewPane,
+                            &format!("{} (Alt+P)", tr!("act.preview_pane")),
+                            st.preview,
+                        )
+                        .clicked()
+                        {
+                            out.push(TogglePreview);
+                        }
+                        ui.add_enabled_ui(sel, |ui| {
+                            if icons::button(
+                                ui,
+                                Icon::Eye,
+                                &format!("{} (Space)", tr!("act.quick_look")),
+                                self.quicklook,
+                            )
+                            .clicked()
+                            {
+                                out.push(QuickLook);
+                            }
+                        });
                     });
                 });
             });
-            ui.add_space(2.0);
-        });
     }
 
     fn status_bar(&mut self, ui: &mut Ui, out: &mut Vec<Action>) {
         let now = ui.input(|i| i.time);
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let t = &self.tabs[self.active];
-                if t.loc != Loc::ThisPc {
-                    let n = t.visible().len();
-                    ui.label(tr!("status.items", n = n));
-                    if !t.selected.is_empty() {
-                        ui.separator();
-                        let sz: u64 = t
-                            .entries
-                            .iter()
-                            .filter(|e| t.selected.contains(&e.path) && !e.is_dir)
-                            .map(|e| e.size)
-                            .sum();
-                        let mut s = tr!("status.selected", n = t.selected.len());
-                        if sz > 0 {
-                            s += &format!("  {}", fsutil::human_size(sz));
+        // StatusBar: 30 high, 12 in, small text, groups 12 apart with a 1 × 16 line
+        egui::Panel::bottom("status")
+            .exact_size(w11ui::tokens::STATUSBAR_H)
+            .resizable(false)
+            .frame(
+                egui::Frame::new()
+                    .fill(w11ui::style::title_fill(ui.visuals()))
+                    .inner_margin(w11ui::tokens::margin_status()),
+            )
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_12;
+                    ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+                    let t = &self.tabs[self.active];
+                    if t.loc != Loc::ThisPc {
+                        let n = t.visible().len();
+                        ui.label(tr!("status.items", n = n));
+                        if !t.selected.is_empty() {
+                            w11ui::tokens::vsep(ui);
+                            let sz: u64 = t
+                                .entries
+                                .iter()
+                                .filter(|e| t.selected.contains(&e.path) && !e.is_dir)
+                                .map(|e| e.size)
+                                .sum();
+                            let mut s = tr!("status.selected", n = t.selected.len());
+                            if sz > 0 {
+                                s += &format!("  {}", fsutil::human_size(sz));
+                            }
+                            ui.label(s);
                         }
-                        ui.label(s);
                     }
-                }
-                if self.busy > 0 {
-                    ui.separator();
-                    ui.spinner();
-                    ui.label(tr!("status.working"));
-                }
-                if let Some((msg, at)) = &self.status {
-                    if now - at < 5.0 {
-                        ui.separator();
-                        ui.label(RichText::new(msg).weak());
+                    if self.busy > 0 {
+                        w11ui::tokens::vsep(ui);
+                        ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_SM));
+                        ui.label(tr!("status.working"));
                     }
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icons::button(
-                        ui,
-                        Icon::ViewIcons,
-                        &format!("{} (Ctrl+2)", tr!("act.large_icons")),
-                        self.view == ViewMode::Icons,
-                    )
-                    .clicked()
-                    {
-                        out.push(Action::ViewIcons);
+                    if let Some((msg, at)) = &self.status {
+                        if now - at < 5.0 {
+                            w11ui::tokens::vsep(ui);
+                            ui.label(
+                                RichText::new(msg)
+                                    .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
+                            );
+                        }
                     }
-                    if icons::button(
-                        ui,
-                        Icon::ViewTree,
-                        &format!("{} (Ctrl+3)", tr!("act.tree")),
-                        self.view == ViewMode::Tree,
-                    )
-                    .clicked()
-                    {
-                        out.push(Action::ViewTree);
-                    }
-                    if icons::button(
-                        ui,
-                        Icon::ViewDetails,
-                        &format!("{} (Ctrl+1)", tr!("act.details")),
-                        self.view == ViewMode::Details,
-                    )
-                    .clicked()
-                    {
-                        out.push(Action::ViewDetails);
-                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_2;
+                        if icons::button(
+                            ui,
+                            Icon::ViewIcons,
+                            &format!("{} (Ctrl+2)", tr!("act.large_icons")),
+                            self.view == ViewMode::Icons,
+                        )
+                        .clicked()
+                        {
+                            out.push(Action::ViewIcons);
+                        }
+                        if icons::button(
+                            ui,
+                            Icon::ViewTree,
+                            &format!("{} (Ctrl+3)", tr!("act.tree")),
+                            self.view == ViewMode::Tree,
+                        )
+                        .clicked()
+                        {
+                            out.push(Action::ViewTree);
+                        }
+                        if icons::button(
+                            ui,
+                            Icon::ViewDetails,
+                            &format!("{} (Ctrl+1)", tr!("act.details")),
+                            self.view == ViewMode::Details,
+                        )
+                        .clicked()
+                        {
+                            out.push(Action::ViewDetails);
+                        }
+                    });
                 });
             });
-        });
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -2577,6 +2681,11 @@ impl App {
             .resizable(true)
             .default_size(210.0)
             .size_range(150.0..=360.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(ui.visuals().panel_fill)
+                    .inner_margin(egui::Margin::symmetric(w11ui::tokens::INSET_SIDEBAR, 0)),
+            )
             .show(ui, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
@@ -2770,12 +2879,15 @@ impl App {
             self.this_pc(ui);
             return;
         }
+        // EmptyState (error): icon 32 danger, 40 from the top, title 15 bold, line text_secondary
         if let Some(e) = &self.tab().error {
-            ui.add_space(40.0);
-            ui.vertical_centered(|ui| {
-                ui.label(RichText::new(tr!("status.open_failed_dir")).heading());
-                ui.label(RichText::new(e).color(ui.visuals().error_fg_color));
-            });
+            empty_state(
+                ui,
+                Icon::Info,
+                true,
+                &tr!("status.open_failed_dir"),
+                Some(e),
+            );
             return;
         }
         // Vùng nền: bấm để bỏ chọn, chuột phải để mở menu nền. Tạo trước để các dòng nằm trên.
@@ -2785,15 +2897,17 @@ impl App {
         let vis = self.tab().visible();
         let mut evs = vec![];
         if vis.is_empty() {
-            ui.add_space(40.0);
-            ui.vertical_centered(|ui| {
-                let msg = if self.tab().search.is_empty() {
-                    tr!("status.empty_folder")
-                } else {
-                    tr!("status.no_match")
-                };
-                ui.label(RichText::new(msg).weak());
-            });
+            if self.tab().search.is_empty() {
+                empty_state(
+                    ui,
+                    Icon::NewFolder,
+                    false,
+                    &tr!("status.empty_folder"),
+                    None,
+                );
+            } else {
+                empty_state(ui, Icon::Search, false, &tr!("status.no_match"), None);
+            }
         } else {
             match self.view {
                 ViewMode::Details | ViewMode::Tree => self.details(ui, &vis, &mut evs, out),
@@ -2935,19 +3049,58 @@ impl App {
             table = table.scroll_to_row(r, None);
         }
         table
-            .header(26.0, |mut h| {
+            // Table: header 22, small 12 text_secondary; the sorted column has a chevron 10
+            .header(22.0, |mut h| {
                 for &k in &keys {
                     h.col(|ui| {
-                        let arrow = if sort == k {
-                            if desc { " ⏷" } else { " ⏶" }
+                        let c = w11ui::tokens::colors(ui.visuals());
+                        let font = FontId::proportional(w11ui::tokens::TEXT_SMALL);
+                        let g = ui
+                            .painter()
+                            .layout_no_wrap(k.label(), font, c.text_secondary);
+                        let chev = if sort == k {
+                            6.0 + w11ui::tokens::ICON_XS
                         } else {
-                            ""
+                            0.0
                         };
-                        let txt = RichText::new(format!("{}{arrow}", k.label())).weak();
-                        if ui
-                            .add(egui::Button::new(txt).frame_when_inactive(false))
-                            .clicked()
-                        {
+                        let (r, resp) = ui.allocate_exact_size(
+                            vec2(g.size().x + chev + 8.0, 22.0),
+                            Sense::click(),
+                        );
+                        if let Some(f) = icons::subtle_fill(ui, &resp, false) {
+                            ui.painter().rect_filled(r, w11ui::tokens::RADIUS_SM, f);
+                        }
+                        let ty = r.center().y - g.size().y / 2.0;
+                        let gw = g.size().x;
+                        ui.painter()
+                            .galley(pos2(r.min.x + 4.0, ty), g, c.text_secondary);
+                        if sort == k {
+                            let cr = Rect::from_center_size(
+                                pos2(r.min.x + 4.0 + gw + 6.0 + 5.0, r.center().y),
+                                vec2(w11ui::tokens::ICON_XS, w11ui::tokens::ICON_XS),
+                            );
+                            let icon = if desc {
+                                Icon::ChevronDown
+                            } else {
+                                Icon::ChevronRight
+                            };
+                            if desc {
+                                icons::paint(ui.painter(), cr, icon, c.text_secondary);
+                            } else {
+                                // up: the down chevron turned over
+                                let m = |x: f32, y: f32| {
+                                    pos2(cr.min.x + x * cr.width(), cr.min.y + y * cr.height())
+                                };
+                                ui.painter().line(
+                                    vec![m(0.2, 0.64), m(0.5, 0.34), m(0.8, 0.64)],
+                                    Stroke::new(
+                                        w11ui::tokens::icon_stroke(cr.width()),
+                                        c.text_secondary,
+                                    ),
+                                );
+                            }
+                        }
+                        if resp.clicked() {
                             out.push(Action::SortBy(k));
                         }
                     });
@@ -2957,12 +3110,13 @@ impl App {
                 body.rows(28.0, vis.len(), |mut row| {
                     let pos = row.index();
                     let e = &t.entries[vis[pos]];
-                    row.set_selected(t.selected.contains(&e.path));
+                    let selected = t.selected.contains(&e.path);
+                    row.set_selected(selected);
                     row.col(|ui| {
                         if tree {
-                            ui.add_space(e.depth as f32 * 18.0);
+                            ui.add_space(e.depth as f32 * w11ui::tokens::INDENT_TREE);
                             let (r, resp) = ui.allocate_exact_size(
-                                vec2(16.0, 20.0),
+                                vec2(w11ui::tokens::ICON_XS, 20.0),
                                 if e.is_dir {
                                     Sense::click()
                                 } else {
@@ -2976,47 +3130,49 @@ impl App {
                                 } else {
                                     ui.visuals().weak_text_color()
                                 };
-                                let c = r.center();
-                                let pts = if open {
-                                    vec![
-                                        pos2(c.x - 4.0, c.y - 2.0),
-                                        pos2(c.x, c.y + 2.0),
-                                        pos2(c.x + 4.0, c.y - 2.0),
-                                    ]
+                                let cr = Rect::from_center_size(
+                                    r.center(),
+                                    vec2(w11ui::tokens::ICON_XS, w11ui::tokens::ICON_XS),
+                                );
+                                let chev = if open {
+                                    Icon::ChevronDown
                                 } else {
-                                    vec![
-                                        pos2(c.x - 2.0, c.y - 4.0),
-                                        pos2(c.x + 2.0, c.y),
-                                        pos2(c.x - 2.0, c.y + 4.0),
-                                    ]
+                                    Icon::ChevronRight
                                 };
-                                ui.painter()
-                                    .add(egui::Shape::line(pts, Stroke::new(1.5, col)));
+                                icons::paint(ui.painter(), cr, chev, col);
                                 if resp.clicked() {
                                     *toggle = Some(e.path.clone());
                                 }
                             }
-                            ui.add_space(2.0);
+                            ui.add_space(w11ui::tokens::SPACE_6 - ui.spacing().item_spacing.x);
                         }
-                        let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(w11ui::tokens::ICON_MD, w11ui::tokens::ICON_MD),
+                            Sense::hover(),
+                        );
                         entry_icon(ui, r, e);
                         if e.is_symlink {
                             ui.painter().text(
                                 r.left_bottom(),
                                 Align2::LEFT_BOTTOM,
                                 "↗",
-                                FontId::proportional(10.0),
+                                FontId::proportional(w11ui::tokens::ICON_XS),
                                 ui.visuals().text_color(),
                             );
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.x);
                         if let Some(rn) = rename.as_mut().filter(|rn| rn.path == e.path) {
                             rename_field(ui, rn, f32::INFINITY);
                         } else {
-                            let mut txt = RichText::new(&e.name);
-                            if e.hidden {
-                                txt = txt.color(ui.visuals().weak_text_color());
-                            }
+                            // content selection: accent_tint behind, the text stays text_strong / text_primary
+                            let c = w11ui::tokens::colors(ui.visuals());
+                            let txt = RichText::new(&e.name).color(if e.hidden {
+                                c.text_secondary
+                            } else if selected {
+                                c.text_strong
+                            } else {
+                                c.text_primary
+                            });
                             ui.add(egui::Label::new(txt).selectable(false).truncate());
                         }
                     });
@@ -3024,7 +3180,8 @@ impl App {
                         row.col(|ui| {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(fsutil::fmt_time(e.modified)).weak(),
+                                    RichText::new(fsutil::fmt_time(e.modified))
+                                        .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
                                 )
                                 .selectable(false)
                                 .truncate(),
@@ -3034,9 +3191,12 @@ impl App {
                     if show_type {
                         row.col(|ui| {
                             ui.add(
-                                egui::Label::new(RichText::new(fsutil::type_label(e)).weak())
-                                    .selectable(false)
-                                    .truncate(),
+                                egui::Label::new(
+                                    RichText::new(fsutil::type_label(e))
+                                        .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
+                                )
+                                .selectable(false)
+                                .truncate(),
                             );
                         });
                     }
@@ -3045,7 +3205,9 @@ impl App {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(fsutil::human_size(e.size)).weak(),
+                                        RichText::new(fsutil::human_size(e.size)).color(
+                                            w11ui::tokens::colors(ui.visuals()).text_secondary,
+                                        ),
                                     )
                                     .selectable(false),
                                 );
@@ -3059,7 +3221,7 @@ impl App {
                         if hover.is_some_and(|h| resp.rect.contains(h)) {
                             resp.ctx.debug_painter().rect_stroke(
                                 resp.rect.shrink(1.0),
-                                4.0,
+                                w11ui::tokens::RADIUS_MD,
                                 Stroke::new(
                                     2.0,
                                     resp.ctx.global_style().visuals.selection.stroke.color,
@@ -3117,23 +3279,12 @@ impl App {
                             if ui.is_rect_visible(rect) {
                                 let selected = t.selected.contains(&e.path);
                                 let p = ui.painter();
+                                // content selection: accent_tint; hover: subtle_hover (radius 6)
+                                let c = w11ui::tokens::colors(ui.visuals());
                                 if selected {
-                                    p.rect_filled(rect, 6.0, ui.visuals().selection.bg_fill);
-                                    p.rect_stroke(
-                                        rect,
-                                        6.0,
-                                        Stroke::new(
-                                            1.0,
-                                            ui.visuals().selection.stroke.color.gamma_multiply(0.6),
-                                        ),
-                                        egui::StrokeKind::Inside,
-                                    );
+                                    p.rect_filled(rect, w11ui::tokens::RADIUS_MD, c.accent_tint);
                                 } else if resp.hovered() {
-                                    p.rect_filled(
-                                        rect,
-                                        6.0,
-                                        ui.visuals().widgets.hovered.weak_bg_fill,
-                                    );
+                                    p.rect_filled(rect, w11ui::tokens::RADIUS_MD, c.subtle_hover);
                                 }
                                 let icon_rect = Rect::from_center_size(
                                     pos2(rect.center().x, rect.min.y + 42.0),
@@ -3182,7 +3333,7 @@ impl App {
                                 } else {
                                     let mut job = egui::text::LayoutJob::simple(
                                         e.name.clone(),
-                                        FontId::proportional(12.5),
+                                        FontId::proportional(w11ui::tokens::TEXT_SMALL),
                                         if e.hidden {
                                             ui.visuals().weak_text_color()
                                         } else {
@@ -3206,7 +3357,7 @@ impl App {
                                 if hover.is_some_and(|h| rect.contains(h)) {
                                     ui.painter().rect_stroke(
                                         rect,
-                                        6.0,
+                                        w11ui::tokens::RADIUS_MD,
                                         Stroke::new(2.0, ui.visuals().selection.stroke.color),
                                         egui::StrokeKind::Inside,
                                     );
@@ -3239,27 +3390,27 @@ impl App {
         if bg.clicked() || bg.secondary_clicked() {
             sel = None;
         }
+        // content selection: accent_tint; hover: subtle_hover (radius 6)
         let tile_bg = |ui: &Ui, rect: Rect, selected: bool, hovered: bool| {
+            let c = w11ui::tokens::colors(ui.visuals());
             if selected {
                 ui.painter()
-                    .rect_filled(rect, 6.0, ui.visuals().selection.bg_fill);
-                ui.painter().rect_stroke(
-                    rect,
-                    6.0,
-                    Stroke::new(1.0, ui.visuals().selection.stroke.color.gamma_multiply(0.6)),
-                    egui::StrokeKind::Inside,
-                );
+                    .rect_filled(rect, w11ui::tokens::RADIUS_MD, c.accent_tint);
             } else if hovered {
                 ui.painter()
-                    .rect_filled(rect, 6.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                    .rect_filled(rect, w11ui::tokens::RADIUS_MD, c.subtle_hover);
             }
         };
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.add_space(8.0);
-                ui.label(RichText::new(tr!("place.folders")).strong());
-                ui.add_space(4.0);
+                // section titles: body bold, at the pane inset (12), 8 below
+                ui.label(
+                    RichText::new(tr!("place.folders"))
+                        .strong()
+                        .size(w11ui::tokens::TEXT_BODY),
+                );
+                ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.y);
                 let folders = [
                     (Icon::Desktop, &*tr!("place.desktop"), dirs::desktop_dir()),
                     (
@@ -3321,9 +3472,13 @@ impl App {
                         }
                     }
                 });
-                ui.add_space(16.0);
-                ui.label(RichText::new(tr!("place.devices")).strong());
-                ui.add_space(4.0);
+                ui.add_space(w11ui::tokens::SPACE_24);
+                ui.label(
+                    RichText::new(tr!("place.devices"))
+                        .strong()
+                        .size(w11ui::tokens::TEXT_BODY),
+                );
+                ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.y);
                 ui.horizontal_wrapped(|ui| {
                     let req = std::cell::Cell::new(None);
                     for d in &self.drives {
@@ -3393,13 +3548,9 @@ impl App {
                             pos2(x, rect.min.y + 36.0),
                             vec2(rect.max.x - x - 12.0, 8.0),
                         );
-                        ui.painter()
-                            .rect_filled(bar, 3.0, ui.visuals().widgets.inactive.bg_fill);
-                        let fill = if used > 0.9 {
-                            Color32::from_rgb(0xD6, 0x3B, 0x3B)
-                        } else {
-                            ui.visuals().selection.stroke.color
-                        };
+                        let c = w11ui::tokens::colors(ui.visuals());
+                        ui.painter().rect_filled(bar, 3.0, c.fill_control_pressed);
+                        let fill = if used > 0.9 { c.danger } else { c.accent };
                         ui.painter().rect_filled(
                             Rect::from_min_size(bar.min, vec2(bar.width() * used, bar.height())),
                             3.0,
@@ -3445,25 +3596,36 @@ impl App {
             let open =
                 w11ui::chrome::dialog_window(ctx, "pc_props", &title, [460.0, 380.0], |ui| {
                     ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
+                        ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_12;
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(w11ui::tokens::ICON_XL, w11ui::tokens::ICON_XL),
+                            Sense::hover(),
+                        );
                         icons::place(ui, r, Icon::Pc);
                         let host = rows.first().map(|r| r.1.as_str()).unwrap_or_default();
-                        ui.label(RichText::new(host).strong().size(17.0));
+                        ui.label(
+                            RichText::new(host)
+                                .strong()
+                                .size(w11ui::tokens::TEXT_SUBTITLE),
+                        );
                     });
-                    ui.separator();
+                    ui.add_space(w11ui::tokens::SPACE_12 - ui.spacing().item_spacing.y);
                     egui::Grid::new("pc_props_grid")
                         .num_columns(2)
-                        .spacing([16.0, 8.0])
+                        .spacing([w11ui::tokens::SPACE_16, 0.0])
                         .show(ui, |ui| {
                             for (k, v) in rows {
-                                ui.label(RichText::new(k).weak());
+                                ui.label(
+                                    RichText::new(k)
+                                        .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
+                                );
                                 ui.add(egui::Label::new(v).wrap());
                                 ui.end_row();
                             }
                         });
                     if let Some(app) = fsutil::info_center() {
-                        ui.add_space(10.0);
-                        if ui.button(tr!("sys.more")).clicked() {
+                        ui.add_space(w11ui::tokens::SPACE_16 - ui.spacing().item_spacing.y);
+                        if ui.add(w11ui::button::standard(tr!("sys.more"))).clicked() {
                             use std::os::unix::process::CommandExt;
                             let _ = std::process::Command::new(app).process_group(0).spawn();
                         }
@@ -3482,52 +3644,64 @@ impl App {
                 &tr!("net.title"),
                 [480.0, 250.0],
                 |ui| {
-                    ui.label(tr!("net.hint"));
-                    ui.add_space(6.0);
+                    // buttons first (bottom-up): they see last frame's Enter via `connect`
+                    let ok = !n.addr.trim().is_empty();
                     let mut enter = false;
-                    egui::Grid::new("net_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 8.0])
-                        .show(ui, |ui| {
-                            // kio-fuse: KDE tự hỏi mật khẩu bằng hộp thoại của nó
-                            let kio = fsutil::net_backend() == Some(fsutil::NetBackend::KioFuse);
-                            let mut fields = vec![
-                                (tr!("net.address"), &mut n.addr, false),
-                                (tr!("net.user"), &mut n.user, false),
-                            ];
-                            if !kio {
-                                fields.push((tr!("net.password"), &mut n.pass, true));
-                            }
-                            for (k, v, pw) in fields {
-                                ui.label(k);
-                                let r = ui.add(
-                                    egui::TextEdit::singleline(v)
-                                        .password(pw)
-                                        .desired_width(300.0),
+                    let mut connect = false;
+                    w11ui::chrome::dialog_body(
+                        ui,
+                        |ui| {
+                            ui.label(tr!("net.hint"));
+                            ui.add_space(w11ui::tokens::SPACE_12 - ui.spacing().item_spacing.y);
+                            egui::Grid::new("net_grid")
+                                .num_columns(2)
+                                .spacing([w11ui::tokens::SPACE_12, w11ui::tokens::SPACE_8])
+                                .show(ui, |ui| {
+                                    // kio-fuse: KDE tự hỏi mật khẩu bằng hộp thoại của nó
+                                    let kio =
+                                        fsutil::net_backend() == Some(fsutil::NetBackend::KioFuse);
+                                    let mut fields = vec![
+                                        (tr!("net.address"), &mut n.addr, false),
+                                        (tr!("net.user"), &mut n.user, false),
+                                    ];
+                                    if !kio {
+                                        fields.push((tr!("net.password"), &mut n.pass, true));
+                                    }
+                                    for (k, v, pw) in fields {
+                                        ui.label(k);
+                                        let r = ui.add(
+                                            egui::TextEdit::singleline(v)
+                                                .password(pw)
+                                                .desired_width(300.0),
+                                        );
+                                        enter |= r.lost_focus()
+                                            && ui.input(|i| i.key_pressed(Key::Enter));
+                                        ui.end_row();
+                                    }
+                                });
+                            if fsutil::net_backend() == Some(fsutil::NetBackend::KioFuse) {
+                                ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.y);
+                                ui.label(
+                                    RichText::new(tr!("net.kde_login"))
+                                        .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
                                 );
-                                enter |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                                ui.end_row();
                             }
-                        });
-                    if fsutil::net_backend() == Some(fsutil::NetBackend::KioFuse) {
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(tr!("net.kde_login")).weak());
+                        },
+                        |ui| {
+                            if ui
+                                .add(w11ui::button::standard(tr!("dialog.cancel")).dialog())
+                                .clicked()
+                            {
+                                cancel = true;
+                            }
+                            connect = ui
+                                .add_enabled(ok, w11ui::button::accent(tr!("net.connect")).dialog())
+                                .clicked();
+                        },
+                    );
+                    if ok && (connect || enter) {
+                        submit = Some((n.addr.trim().to_string(), n.user.clone(), n.pass.clone()));
                     }
-                    ui.add_space(10.0);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button(tr!("dialog.cancel")).clicked() {
-                            cancel = true;
-                        }
-                        let ok = !n.addr.trim().is_empty();
-                        if ui
-                            .add_enabled(ok, egui::Button::new(tr!("net.connect")))
-                            .clicked()
-                            || (ok && enter)
-                        {
-                            submit =
-                                Some((n.addr.trim().to_string(), n.user.clone(), n.pass.clone()));
-                        }
-                    });
                 },
             );
             if !open || cancel {
@@ -3660,35 +3834,45 @@ impl App {
         if let Some(paths) = self.confirm_delete.clone() {
             let mut close = false;
             let mut confirm = false;
-            let m = egui::Modal::new(Id::unique("confirm_delete")).show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.heading(tr!("dialog.delete_title"));
-                ui.add_space(6.0);
-                let msg = if paths.len() == 1 {
-                    let name = paths[0]
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_default();
-                    tr!("dialog.delete_one", name = name)
-                } else {
-                    tr!("dialog.delete_many", n = paths.len())
-                };
-                ui.label(msg);
-                ui.add_space(10.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button(tr!("dialog.cancel")).clicked() {
-                        close = true;
-                    }
-                    let del = egui::Button::new(
-                        RichText::new(tr!("dialog.delete")).color(Color32::WHITE),
-                    )
-                    .fill(Color32::from_rgb(0xC4, 0x2B, 0x1C));
-                    if ui.add(del).clicked() {
-                        confirm = true;
-                    }
-                });
-            });
-            if m.should_close() {
+            // Dialog: real window, inset 16, buttons bottom-right (Danger first, Cancel last)
+            let open = w11ui::chrome::dialog_window(
+                ctx,
+                "confirm_delete",
+                &tr!("dialog.delete_title"),
+                [w11ui::tokens::DIALOG_W, 150.0],
+                |ui| {
+                    let msg = if paths.len() == 1 {
+                        let name = paths[0]
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        tr!("dialog.delete_one", name = name)
+                    } else {
+                        tr!("dialog.delete_many", n = paths.len())
+                    };
+                    w11ui::chrome::dialog_body(
+                        ui,
+                        |ui| {
+                            ui.add(egui::Label::new(msg).wrap());
+                        },
+                        |ui| {
+                            if ui
+                                .add(w11ui::button::standard(tr!("dialog.cancel")).dialog())
+                                .clicked()
+                            {
+                                close = true;
+                            }
+                            if ui
+                                .add(w11ui::button::danger(tr!("dialog.delete")).dialog())
+                                .clicked()
+                            {
+                                confirm = true;
+                            }
+                        },
+                    );
+                },
+            );
+            if !open {
                 close = true;
             }
             if confirm {
@@ -3724,32 +3908,61 @@ impl App {
                     (screen.height() * 0.8).max(300.0),
                 );
                 let mut open_it = None;
-                let m = egui::Modal::new(Id::unique("quicklook")).show(ctx, |ui| {
-                    ui.set_width(size.x);
-                    let cur = self.previewer.current().unwrap();
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-                        let ext = fsutil::ext_of(&cur.path);
-                        icons::file(ui, r, cur.kind, &ext);
-                        ui.label(RichText::new(&cur.name).strong().size(15.0));
-                        ui.label(RichText::new(crate::preview::summary(cur)).weak());
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icons::button(ui, Icon::Close, &tr!("act.close_ql"), false).clicked()
-                            {
-                                self.quicklook = false;
-                            }
-                            if ui.button(tr!("act.open_default")).clicked() {
-                                open_it = Some(cur.path.clone());
-                            }
+                let mut close_ql = false;
+                let title = self
+                    .previewer
+                    .current()
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                let previewer = &mut self.previewer;
+                // a real window (system frame), titled with the file; Space or Esc closes it
+                let open = w11ui::chrome::dialog_window(
+                    ctx,
+                    "quicklook",
+                    &title,
+                    [size.x, size.y],
+                    |ui| {
+                        let Some(cur) = previewer.current() else {
+                            return;
+                        };
+                        ui.horizontal(|ui| {
+                            ui.set_height(w11ui::tokens::CONTROL_H);
+                            let (r, _) = ui.allocate_exact_size(
+                                vec2(w11ui::tokens::ICON_LG, w11ui::tokens::ICON_LG),
+                                Sense::hover(),
+                            );
+                            let ext = fsutil::ext_of(&cur.path);
+                            icons::file(ui, r, cur.kind, &ext);
+                            ui.label(
+                                RichText::new(&cur.name)
+                                    .strong()
+                                    .size(w11ui::tokens::TEXT_SUBTITLE),
+                            );
+                            ui.label(
+                                RichText::new(crate::preview::summary(cur))
+                                    .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
+                            );
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui
+                                    .add(w11ui::button::standard(tr!("act.open_default")))
+                                    .clicked()
+                                {
+                                    open_it = Some(cur.path.clone());
+                                }
+                            });
                         });
-                    });
-                    ui.add_space(4.0);
-                    ui.vertical_centered(|ui| {
-                        ui.set_min_height(size.y - 40.0);
-                        self.previewer.quicklook_ui(ui, vec2(size.x, size.y - 40.0));
-                    });
-                });
-                if m.should_close() {
+                        ui.add_space(w11ui::tokens::SPACE_12 - ui.spacing().item_spacing.y);
+                        let avail = ui.available_size();
+                        ui.vertical_centered(|ui| {
+                            ui.set_min_height(avail.y);
+                            previewer.quicklook_ui(ui, avail);
+                        });
+                        if ui.input(|i| i.key_pressed(Key::Space)) {
+                            close_ql = true;
+                        }
+                    },
+                );
+                if !open || close_ql {
                     self.quicklook = false;
                 }
                 if let Some(p) = open_it {
@@ -3778,7 +3991,11 @@ impl App {
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| p.display().to_string());
                     ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::hover());
+                        ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_12;
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(w11ui::tokens::ICON_XL, w11ui::tokens::ICON_XL),
+                            Sense::hover(),
+                        );
                         let is_dir = p.is_dir();
                         let ext = fsutil::ext_of(&p);
                         let mode = meta
@@ -3786,15 +4003,22 @@ impl App {
                             .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()))
                             .unwrap_or(0);
                         icons::file(ui, r, fsutil::kind_of(&ext, is_dir, mode), &ext);
-                        ui.label(RichText::new(&name).strong().size(16.0));
+                        ui.label(
+                            RichText::new(&name)
+                                .strong()
+                                .size(w11ui::tokens::TEXT_SUBTITLE),
+                        );
                     });
-                    ui.separator();
+                    ui.add_space(w11ui::tokens::SPACE_12 - ui.spacing().item_spacing.y);
                     egui::Grid::new("props")
                         .num_columns(2)
-                        .spacing([14.0, 6.0])
+                        .spacing([w11ui::tokens::SPACE_16, 0.0])
                         .show(ui, |ui| {
                             let mut row = |k: &str, v: String| {
-                                ui.label(RichText::new(k).weak());
+                                ui.label(
+                                    RichText::new(k)
+                                        .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
+                                );
                                 ui.add(egui::Label::new(v).wrap());
                                 ui.end_row();
                             };
@@ -3869,25 +4093,52 @@ impl App {
         // Lỗi
         if !self.errors.is_empty() {
             let mut ok = false;
-            egui::Modal::new(Id::unique("errors")).show(ctx, |ui| {
-                ui.set_width(420.0);
-                ui.heading(tr!("err.title"));
-                ui.add_space(4.0);
-                egui::ScrollArea::vertical()
-                    .max_height(240.0)
-                    .show(ui, |ui| {
-                        for e in &self.errors {
-                            ui.label(e);
-                        }
-                    });
-                ui.add_space(8.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button(format!("  {}  ", tr!("dialog.ok"))).clicked() {
+            let errors = &self.errors;
+            let open = w11ui::chrome::dialog_window(
+                ctx,
+                "errors",
+                &tr!("err.title"),
+                [w11ui::tokens::DIALOG_W, 240.0],
+                |ui| {
+                    w11ui::chrome::dialog_body(
+                        ui,
+                        |ui| {
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_12;
+                                let (r, _) = ui.allocate_exact_size(
+                                    vec2(w11ui::tokens::ICON_XL, w11ui::tokens::ICON_XL),
+                                    Sense::hover(),
+                                );
+                                icons::paint(
+                                    ui.painter(),
+                                    r,
+                                    Icon::Info,
+                                    w11ui::tokens::colors(ui.visuals()).danger,
+                                );
+                                egui::ScrollArea::vertical()
+                                    .max_height(ui.available_height().max(40.0))
+                                    .show(ui, |ui| {
+                                        for e in errors {
+                                            ui.add(egui::Label::new(e).wrap());
+                                        }
+                                    });
+                            });
+                        },
+                        |ui| {
+                            if ui
+                                .add(w11ui::button::accent(tr!("dialog.ok")).dialog())
+                                .clicked()
+                            {
+                                ok = true;
+                            }
+                        },
+                    );
+                    if ui.input(|i| i.key_pressed(Key::Enter)) {
                         ok = true;
                     }
-                });
-            });
-            if ok || ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter)) {
+                },
+            );
+            if ok || !open {
                 self.errors.clear();
             }
         }
@@ -3901,10 +4152,19 @@ impl App {
                 [420.0, 200.0],
                 |ui| {
                     ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
-                        icons::folder(ui, r);
+                        ui.spacing_mut().item_spacing.x = w11ui::tokens::SPACE_12;
+                        let (r, _) = ui.allocate_exact_size(
+                            vec2(w11ui::tokens::ICON_XL, w11ui::tokens::ICON_XL),
+                            Sense::hover(),
+                        );
+                        egui::Image::new(egui::include_image!("../assets/fexplorer.svg"))
+                            .paint_at(ui, r);
                         ui.vertical(|ui| {
-                            ui.heading(tr!("app.name"));
+                            ui.label(
+                                RichText::new(tr!("app.name"))
+                                    .strong()
+                                    .size(w11ui::tokens::TEXT_TITLE),
+                            );
                             ui.label(tr!("app.version", v = env!("CARGO_PKG_VERSION")));
                         });
                     });
@@ -3933,8 +4193,7 @@ impl App {
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         egui::Grid::new("sc")
                             .num_columns(2)
-                            .spacing([20.0, 4.0])
-                            .striped(true)
+                            .spacing([w11ui::tokens::SPACE_16, w11ui::tokens::SPACE_8])
                             .show(ui, |ui| {
                                 for (k, v) in [
                                     ("Ctrl+T / Ctrl+W", "sc.tabs"),
@@ -3998,100 +4257,127 @@ impl App {
         let apps = &self.apps;
         let mut close = false;
         let mut go = false;
-        let m = egui::Modal::new(Id::unique("open_with")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.heading(tr!("dialog.open_with_title"));
-            let name = ch
-                .paths
-                .first()
-                .and_then(|p| p.file_name())
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            let kind = xdg::mime_comment(&ch.mime).unwrap_or_else(|| ch.mime.clone());
-            ui.label(RichText::new(format!("{name}  ·  {kind}")).weak());
-            ui.add_space(6.0);
-            let o = TextEdit::singleline(&mut ch.filter)
-                .hint_text(tr!("dialog.search_apps"))
-                .desired_width(f32::INFINITY)
-                .show(ui);
-            textinput::field(ui, &o, &ch.filter);
-            ui.add_space(4.0);
-            let recommended: Vec<String> = apps
-                .apps_for(&ch.mime)
-                .iter()
-                .map(|a| a.id.clone())
-                .collect();
-            let q = ch.filter.to_lowercase();
-            let mut list = apps.all();
-            list.sort_by_key(|a| {
-                recommended
-                    .iter()
-                    .position(|r| *r == a.id)
-                    .unwrap_or(usize::MAX)
-            });
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                        let mut sep_done = recommended.is_empty() || !q.is_empty();
-                        for a in list.iter().filter(|a| {
-                            q.is_empty()
-                                || a.name.to_lowercase().contains(&q)
-                                || a.generic_name
-                                    .as_deref()
-                                    .is_some_and(|g| g.to_lowercase().contains(&q))
-                        }) {
-                            if !sep_done && !recommended.contains(&a.id) {
-                                ui.separator();
-                                ui.label(RichText::new(tr!("dialog.other_apps")).weak().small());
-                                sep_done = true;
-                            }
-                            let label = match &a.generic_name {
-                                Some(g) if *g != a.name => format!("{}  ·  {g}", a.name),
-                                _ => a.name.clone(),
-                            };
-                            let resp = app_button(ui, a.icon.as_deref(), label);
-                            if ch.selected.as_deref() == Some(a.id.as_str()) {
-                                ui.painter().rect_stroke(
-                                    resp.rect,
-                                    4.0,
-                                    Stroke::new(1.5, ui.visuals().selection.stroke.color),
-                                    egui::StrokeKind::Inside,
-                                );
-                            }
-                            if resp.clicked() {
-                                ch.selected = Some(a.id.clone());
-                            }
-                            if resp.double_clicked() {
-                                go = true;
-                            }
+        let open = w11ui::chrome::dialog_window(
+            ctx,
+            "open_with",
+            &tr!("dialog.open_with_title"),
+            [w11ui::tokens::DIALOG_W, 520.0],
+            |ui| {
+                let can_open = ch.selected.is_some();
+                let mut open_clicked = false;
+                w11ui::chrome::dialog_body(
+                    ui,
+                    |ui| {
+                        let name = ch
+                            .paths
+                            .first()
+                            .and_then(|p| p.file_name())
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default();
+                        let kind = xdg::mime_comment(&ch.mime).unwrap_or_else(|| ch.mime.clone());
+                        ui.label(
+                            RichText::new(format!("{name}  ·  {kind}"))
+                                .color(w11ui::tokens::colors(ui.visuals()).text_secondary),
+                        );
+                        ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.y);
+                        let o = TextEdit::singleline(&mut ch.filter)
+                            .hint_text(tr!("dialog.search_apps"))
+                            .desired_width(f32::INFINITY)
+                            .show(ui);
+                        textinput::field(ui, &o, &ch.filter);
+                        let recommended: Vec<String> = apps
+                            .apps_for(&ch.mime)
+                            .iter()
+                            .map(|a| a.id.clone())
+                            .collect();
+                        let q = ch.filter.to_lowercase();
+                        let mut list = apps.all();
+                        list.sort_by_key(|a| {
+                            recommended
+                                .iter()
+                                .position(|r| *r == a.id)
+                                .unwrap_or(usize::MAX)
+                        });
+                        // list, then 8 and the checkbox (22); the buttons sit below the content area
+                        let below = w11ui::tokens::SPACE_8 + 22.0 + ui.spacing().item_spacing.y;
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.available_height() - below).max(120.0))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = w11ui::tokens::SPACE_2;
+                                ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+                                    let mut sep_done = recommended.is_empty() || !q.is_empty();
+                                    for a in list.iter().filter(|a| {
+                                        q.is_empty()
+                                            || a.name.to_lowercase().contains(&q)
+                                            || a.generic_name
+                                                .as_deref()
+                                                .is_some_and(|g| g.to_lowercase().contains(&q))
+                                    }) {
+                                        if !sep_done && !recommended.contains(&a.id) {
+                                            ui.add_space(w11ui::tokens::SPACE_8);
+                                            ui.label(
+                                                RichText::new(tr!("dialog.other_apps"))
+                                                    .size(w11ui::tokens::TEXT_SMALL)
+                                                    .color(
+                                                        w11ui::tokens::colors(ui.visuals())
+                                                            .text_secondary,
+                                                    ),
+                                            );
+                                            sep_done = true;
+                                        }
+                                        let label = match &a.generic_name {
+                                            Some(g) if *g != a.name => {
+                                                format!("{}  ·  {g}", a.name)
+                                            }
+                                            _ => a.name.clone(),
+                                        };
+                                        let sel = ch.selected.as_deref() == Some(a.id.as_str());
+                                        let resp = app_row(ui, a.icon.as_deref(), &label, sel);
+                                        if resp.clicked() {
+                                            ch.selected = Some(a.id.clone());
+                                        }
+                                        if resp.double_clicked() {
+                                            go = true;
+                                        }
+                                    }
+                                });
+                            });
+                        ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.y);
+                        let kind = ch
+                            .paths
+                            .first()
+                            .map(|p| fsutil::ext_of(p))
+                            .filter(|e| !e.is_empty())
+                            .map(|e| format!(".{e}"))
+                            .unwrap_or(ch.mime.clone());
+                        w11ui::check::checkbox(
+                            ui,
+                            &mut ch.always,
+                            tr!("dialog.always_use", kind = kind),
+                        );
+                    },
+                    |ui| {
+                        if ui
+                            .add(w11ui::button::standard(tr!("dialog.cancel")).dialog())
+                            .clicked()
+                        {
+                            close = true;
                         }
-                    });
-                });
-            ui.add_space(6.0);
-            let kind = ch
-                .paths
-                .first()
-                .map(|p| fsutil::ext_of(p))
-                .filter(|e| !e.is_empty())
-                .map(|e| format!(".{e}"))
-                .unwrap_or(ch.mime.clone());
-            ui.checkbox(&mut ch.always, tr!("dialog.always_use", kind = kind));
-            ui.add_space(6.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button(tr!("dialog.cancel")).clicked() {
-                    close = true;
-                }
-                if ui
-                    .add_enabled(ch.selected.is_some(), egui::Button::new(tr!("dialog.open")))
-                    .clicked()
-                {
+                        open_clicked = ui
+                            .add_enabled(
+                                can_open,
+                                w11ui::button::accent(tr!("dialog.open")).dialog(),
+                            )
+                            .clicked();
+                    },
+                );
+                if open_clicked {
                     go = true;
                 }
-            });
-        });
-        if m.should_close() {
+            },
+        );
+        if !open {
             close = true;
         }
         if go {
@@ -4376,6 +4662,29 @@ fn udisks(args: &[&str]) -> Result<String, String> {
         }
         Err(e) => Err(format!("udisksctl: {e}")),
     }
+}
+
+/// EmptyState: icon 32 (`text_secondary`, or `danger` for an error) 40 from the top, 12 to the
+/// title (15 bold), then the line in `text_secondary`.
+fn empty_state(ui: &mut Ui, icon: Icon, error: bool, title: &str, line: Option<&str>) {
+    use w11ui::tokens as tk;
+    // 40 from the pane's top edge; the pane already gives 12
+    ui.add_space(tk::SPACE_32 + tk::SPACE_8 - tk::INSET_PANE as f32);
+    ui.vertical_centered(|ui| {
+        let c = tk::colors(ui.visuals());
+        let (r, _) = ui.allocate_exact_size(vec2(tk::ICON_XL, tk::ICON_XL), Sense::hover());
+        icons::paint(
+            ui.painter(),
+            r,
+            icon,
+            if error { c.danger } else { c.text_secondary },
+        );
+        ui.add_space(tk::SPACE_12 - ui.spacing().item_spacing.y);
+        ui.label(RichText::new(title).strong().size(tk::TEXT_SUBTITLE));
+        if let Some(l) = line {
+            ui.label(RichText::new(l).color(c.text_secondary));
+        }
+    });
 }
 
 /// Nút "play" tròn mờ vẽ lên thumbnail video.

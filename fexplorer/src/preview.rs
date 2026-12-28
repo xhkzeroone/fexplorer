@@ -185,15 +185,31 @@ impl Previewer {
 
     /// Khung xem trước bên phải.
     pub fn pane_ui(&self, ui: &mut Ui, multi: usize) {
+        // EmptyState: icon 32 text_secondary, 40 from the top, then the line in text_secondary
         let Some(cur) = &self.cur else {
-            ui.add_space(40.0);
+            use w11ui::tokens as tk;
+            ui.add_space(tk::SPACE_32 + tk::SPACE_8 - tk::INSET_PANE as f32);
             ui.vertical_centered(|ui| {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::hover());
-                w11ui::icons::file(ui, r, Kind::Text, "");
+                let c = tk::colors(ui.visuals());
+                let (r, _) = ui.allocate_exact_size(
+                    egui::vec2(tk::ICON_XL, tk::ICON_XL),
+                    egui::Sense::hover(),
+                );
+                w11ui::icons::paint(
+                    ui.painter(),
+                    r,
+                    w11ui::icons::Icon::PreviewPane,
+                    c.text_secondary,
+                );
+                ui.add_space(tk::SPACE_12 - ui.spacing().item_spacing.y);
                 if multi > 1 {
-                    ui.label(tr!("preview.selected", n = multi));
+                    ui.label(
+                        RichText::new(tr!("preview.selected", n = multi))
+                            .strong()
+                            .size(tk::TEXT_SUBTITLE),
+                    );
                 } else {
-                    ui.label(RichText::new(tr!("preview.pick")).weak());
+                    ui.label(RichText::new(tr!("preview.pick")).color(c.text_secondary));
                 }
             });
             return;
@@ -202,16 +218,18 @@ impl Previewer {
             .id_salt("preview_pane")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                use w11ui::tokens as tk;
                 ui.vertical_centered(|ui| {
-                    ui.add_space(6.0);
                     let h = (ui.available_width() * 0.9).min(320.0);
-                    self.big_view(ui, cur, egui::vec2(ui.available_width() - 8.0, h), true);
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(&cur.name).strong().size(15.0));
-                    ui.label(RichText::new(kind_label(cur)).weak());
+                    self.big_view(ui, cur, egui::vec2(ui.available_width(), h), true);
+                    ui.add_space(tk::SPACE_12 - ui.spacing().item_spacing.y);
+                    ui.label(RichText::new(&cur.name).strong().size(tk::TEXT_SUBTITLE));
+                    ui.label(
+                        RichText::new(kind_label(cur))
+                            .color(tk::colors(ui.visuals()).text_secondary),
+                    );
                 });
-                ui.add_space(8.0);
-                ui.separator();
+                ui.add_space(tk::SPACE_16 - ui.spacing().item_spacing.y);
                 info_grid(ui, cur);
             });
     }
@@ -314,7 +332,7 @@ impl Previewer {
                 match st {
                     office::State::Loading => {
                         ui.add_space(if compact { 30.0 } else { size.y * 0.35 });
-                        ui.spinner();
+                        ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_LG));
                         ui.ctx()
                             .request_repaint_after(std::time::Duration::from_millis(60));
                     }
@@ -333,7 +351,7 @@ impl Previewer {
                 match st {
                     DocState::Loading => {
                         ui.add_space(if compact { 30.0 } else { size.y * 0.35 });
-                        ui.spinner();
+                        ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_LG));
                         ui.label(RichText::new(tr!("preview.rendering")).weak());
                         ui.ctx()
                             .request_repaint_after(std::time::Duration::from_millis(150));
@@ -390,7 +408,9 @@ impl Previewer {
                                             ui.add_space(10.0);
                                         }
                                         if !done {
-                                            ui.spinner();
+                                            ui.add(
+                                                egui::Spinner::new().size(w11ui::tokens::ICON_LG),
+                                            );
                                         } else if n_total as usize > pages.len() {
                                             ui.label(
                                                 RichText::new(tr!(
@@ -413,7 +433,11 @@ impl Previewer {
                 let (r, _) = ui.allocate_exact_size(egui::vec2(sz, sz), egui::Sense::hover());
                 w11ui::icons::file(ui, r, cur.kind, &fsutil::ext_of(&cur.path));
                 if !compact {
-                    ui.label(RichText::new(&cur.name).size(18.0).strong());
+                    ui.label(
+                        RichText::new(&cur.name)
+                            .size(w11ui::tokens::TEXT_TITLE)
+                            .strong(),
+                    );
                     ui.label(RichText::new(kind_label(cur)).weak());
                     if let Some(m) = &cur.meta {
                         ui.label(fsutil::human_size(m.len()));
@@ -421,8 +445,13 @@ impl Previewer {
                 }
             }
             Content::Error(e) => {
-                ui.label(RichText::new("!").size(64.0).strong());
-                ui.label(RichText::new(e).color(ui.visuals().error_fg_color));
+                let c = w11ui::tokens::colors(ui.visuals());
+                let (r, _) = ui.allocate_exact_size(
+                    egui::vec2(w11ui::tokens::ICON_XL, w11ui::tokens::ICON_XL),
+                    egui::Sense::hover(),
+                );
+                w11ui::icons::paint(ui.painter(), r, w11ui::icons::Icon::Info, c.danger);
+                ui.label(RichText::new(e).color(c.danger));
             }
         }
     }
@@ -464,14 +493,16 @@ fn kind_label(cur: &Loaded) -> String {
 }
 
 fn info_grid(ui: &mut Ui, cur: &Loaded) {
+    use w11ui::tokens as tk;
     ui.label(RichText::new(tr!("prop.info")).strong());
+    ui.add_space(tk::SPACE_8 - ui.spacing().item_spacing.y);
     egui::Grid::new("pv_info")
         .num_columns(2)
-        .spacing([10.0, 4.0])
+        .spacing([tk::SPACE_12, 0.0])
         .striped(false)
         .show(ui, |ui| {
             let row = |ui: &mut Ui, k: &str, v: String| {
-                ui.label(RichText::new(k).weak());
+                ui.label(RichText::new(k).color(tk::colors(ui.visuals()).text_secondary));
                 ui.add(egui::Label::new(v).wrap());
                 ui.end_row();
             };
