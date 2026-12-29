@@ -136,10 +136,31 @@ struct Tab {
     /// Thư mục đang mở rộng (chế độ cây)
     expanded: HashSet<PathBuf>,
     scroll_to: Option<usize>,
+    /// Pane Preview của riêng tab này (tab mới theo lựa chọn bật/tắt gần nhất)
+    show_preview: bool,
+    /// Kiểu xem của riêng tab này (tab mới theo kiểu chọn gần nhất)
+    view: ViewMode,
+    /// Hiện file ẩn và cách sắp xếp của riêng tab này (tab mới theo lựa chọn gần nhất)
+    hidden: bool,
+    sort: SortKey,
+    desc: bool,
+}
+
+/// Lựa chọn file ẩn / sắp xếp gần nhất (hidden, sort, desc): tab mới mở theo nó.
+static LAST_LIST: std::sync::Mutex<(bool, SortKey, bool)> =
+    std::sync::Mutex::new((false, SortKey::Name, false));
+
+fn last_list() -> (bool, SortKey, bool) {
+    *LAST_LIST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn set_last_list(t: &Tab) {
+    *LAST_LIST.lock().unwrap_or_else(|e| e.into_inner()) = (t.hidden, t.sort, t.desc);
 }
 
 impl Tab {
     fn new(loc: Loc) -> Self {
+        let (hidden, sort, desc) = last_list();
         Tab {
             id: NEXT_TAB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             loc,
@@ -156,10 +177,16 @@ impl Tab {
             dir_mtime: None,
             expanded: HashSet::new(),
             scroll_to: None,
+            show_preview: preview_saved(),
+            view: view_saved(),
+            hidden,
+            sort,
+            desc,
         }
     }
 
-    fn load(&mut self, hidden: bool, sort: SortKey, desc: bool) {
+    fn load(&mut self) {
+        let (hidden, sort, desc) = (self.hidden, self.sort, self.desc);
         self.error = None;
         match &self.loc {
             Loc::Dir(p) => match fsutil::list_dir(p, hidden) {
@@ -276,11 +303,6 @@ pub struct App {
     instance: Option<w11ui::instance::Instance>,
     tabs: Vec<Tab>,
     active: usize,
-    view: ViewMode,
-    sort: SortKey,
-    desc: bool,
-    show_hidden: bool,
-    show_preview: bool,
     quicklook: bool,
     clipboard: Option<(Vec<PathBuf>, bool)>,
     rename: Option<Rename>,
@@ -519,11 +541,6 @@ impl App {
             instance,
             tabs: starts.iter().map(|(l, _)| Tab::new(l.clone())).collect(),
             active: 0,
-            view: view_saved(),
-            sort: SortKey::Name,
-            desc: false,
-            show_hidden: false,
-            show_preview: preview_saved(),
             quicklook: false,
             clipboard: None,
             rename: None,
@@ -579,8 +596,7 @@ impl App {
     }
 
     fn reload_tab(&mut self, i: usize) {
-        let (h, s, d) = (self.show_hidden, self.sort, self.desc);
-        self.tabs[i].load(h, s, d);
+        self.tabs[i].load();
     }
 
     fn reload_all(&mut self) {
@@ -590,11 +606,11 @@ impl App {
         self.previewer.reload();
     }
 
+    /// Sắp xếp lại tab đang mở (mỗi tab có cách sắp xếp riêng)
     fn resort(&mut self) {
-        let (s, d) = (self.sort, self.desc);
-        for t in &mut self.tabs {
-            fsutil::sort_entries(&mut t.entries, s, d);
-        }
+        let t = &mut self.tabs[self.active];
+        fsutil::sort_entries(&mut t.entries, t.sort, t.desc);
+        set_last_list(t);
     }
 
     fn navigate(&mut self, loc: Loc) {
@@ -736,8 +752,8 @@ impl App {
         match a {
             NewTab => {
                 let loc = self.tab().loc.clone();
-                self.tabs.insert(self.active + 1, Tab::new(loc));
-                self.active += 1;
+                self.tabs.push(Tab::new(loc));
+                self.active = self.tabs.len() - 1;
                 self.reload_tab(self.active);
             }
             CloseTab => {
@@ -956,26 +972,32 @@ impl App {
                     ViewTree => ViewMode::Tree,
                     _ => ViewMode::Details,
                 };
+                // Chỉ tab này đổi kiểu xem; nhớ lựa chọn cho các tab mở sau.
                 // Rời chế độ cây: thu gọn hết
-                if v != ViewMode::Tree && self.view == ViewMode::Tree {
-                    for i in 0..self.tabs.len() {
-                        if !self.tabs[i].expanded.is_empty() {
-                            self.tabs[i].expanded.clear();
-                            self.reload_tab(i);
-                        }
-                    }
+                let i = self.active;
+                if v != ViewMode::Tree
+                    && self.tabs[i].view == ViewMode::Tree
+                    && !self.tabs[i].expanded.is_empty()
+                {
+                    self.tabs[i].expanded.clear();
+                    self.reload_tab(i);
                 }
-                self.view = v;
+                self.tabs[i].view = v;
                 save_view(v);
             }
 
             TogglePreview => {
-                self.show_preview = !self.show_preview;
-                save_preview(self.show_preview);
+                // chỉ tab này; nhớ lựa chọn cho các tab mở sau
+                let t = self.tab_mut();
+                t.show_preview = !t.show_preview;
+                save_preview(t.show_preview);
             }
+            // chỉ tab này; nhớ lựa chọn cho các tab mở sau
             ToggleHidden => {
-                self.show_hidden = !self.show_hidden;
-                self.reload_all();
+                let i = self.active;
+                self.tabs[i].hidden = !self.tabs[i].hidden;
+                set_last_list(&self.tabs[i]);
+                self.reload_tab(i);
             }
             QuickLook => {
                 if self.quicklook {
@@ -990,16 +1012,17 @@ impl App {
                 self.services = ServiceMenus::load();
             }
             SortBy(k) => {
-                if self.sort == k {
-                    self.desc = !self.desc;
+                let t = self.tab_mut();
+                if t.sort == k {
+                    t.desc = !t.desc;
                 } else {
-                    self.sort = k;
-                    self.desc = false;
+                    t.sort = k;
+                    t.desc = false;
                 }
                 self.resort();
             }
             SortAscending | SortDescending => {
-                self.desc = a == SortDescending;
+                self.tab_mut().desc = a == SortDescending;
                 self.resort();
             }
             Back => {
@@ -1139,11 +1162,11 @@ impl App {
             pinned: t.loc.dir().is_some_and(crate::pins::is_pinned),
             is_default: t.loc.dir().is_some_and(|d| special_dir(d).is_some()),
             tabs: self.tabs.len(),
-            view: self.view,
-            preview: self.show_preview,
-            hidden: self.show_hidden,
-            sort: self.sort,
-            desc: self.desc,
+            view: self.tab().view,
+            preview: self.tab().show_preview,
+            hidden: self.tab().hidden,
+            sort: self.tab().sort,
+            desc: self.tab().desc,
             lang: w11ui::i18n::current(),
             start_this_pc: start_this_pc(),
             in_trash: t.loc.dir().is_some_and(fsutil::in_trash),
@@ -1240,7 +1263,7 @@ impl App {
                 }
             }
             let sh = i.modifiers.shift;
-            let step = if self.view == ViewMode::Icons {
+            let step = if self.tabs[self.active].view == ViewMode::Icons {
                 self.icon_cols.max(1) as isize
             } else {
                 1
@@ -1251,7 +1274,7 @@ impl App {
             if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
                 moves.push((-step, sh));
             }
-            if self.view == ViewMode::Tree && !self.quicklook {
+            if self.tabs[self.active].view == ViewMode::Tree && !self.quicklook {
                 let t = &self.tabs[self.active];
                 let vis = t.visible();
                 if let Some(e) = t.cursor.and_then(|c| vis.get(c)).map(|&k| &t.entries[k]) {
@@ -1275,7 +1298,7 @@ impl App {
                     }
                 }
             }
-            if self.view == ViewMode::Icons || self.quicklook {
+            if self.tabs[self.active].view == ViewMode::Icons || self.quicklook {
                 if i.consume_key(Modifiers::NONE, Key::ArrowRight) {
                     moves.push((1, sh));
                 }
@@ -1406,8 +1429,7 @@ impl App {
             Outcome::Received { at, payload } => {
                 let at = at.min(self.tabs.len());
                 let mut t = Tab::new(loc_from_payload(&payload));
-                let (h, so, d) = (self.show_hidden, self.sort, self.desc);
-                t.load(h, so, d);
+                t.load();
                 self.tabs.insert(at, t);
                 self.active = at;
                 self.rename = None;
@@ -2106,8 +2128,7 @@ impl eframe::App for App {
                     match result {
                         Ok(m) if new_tab => {
                             let mut t = Tab::new(Loc::Dir(m));
-                            let (h, so, d) = (self.show_hidden, self.sort, self.desc);
-                            t.load(h, so, d);
+                            t.load();
                             self.tabs.push(t);
                             self.active = self.tabs.len() - 1;
                         }
@@ -2195,12 +2216,12 @@ impl eframe::App for App {
                 None
             }
         };
-        if self.show_preview || self.quicklook {
+        if self.tab().show_preview || self.quicklook {
             self.previewer.set(single.as_deref());
         }
         // Cửa sổ hẹp: tạm ẩn pane Preview (vẫn nhớ trạng thái bật/tắt, nới rộng lại thì hiện)
         let preview_fits = ctx.content_rect().width() >= 860.0;
-        if self.show_preview && preview_fits {
+        if self.tab().show_preview && preview_fits {
             let multi = self.tab().selected.len();
             // right pane: inset 12 (INSET_PANE)
             egui::Panel::right("preview")
@@ -2876,7 +2897,7 @@ impl App {
                     ui,
                     Icon::ViewIcons,
                     &format!("{} (Ctrl+2)", tr!("act.large_icons")),
-                    self.view == ViewMode::Icons,
+                    self.tab().view == ViewMode::Icons,
                 )
                 .clicked()
                 {
@@ -2886,7 +2907,7 @@ impl App {
                     ui,
                     Icon::ViewTree,
                     &format!("{} (Ctrl+3)", tr!("act.tree")),
-                    self.view == ViewMode::Tree,
+                    self.tab().view == ViewMode::Tree,
                 )
                 .clicked()
                 {
@@ -2896,7 +2917,7 @@ impl App {
                     ui,
                     Icon::ViewDetails,
                     &format!("{} (Ctrl+1)", tr!("act.details")),
-                    self.view == ViewMode::Details,
+                    self.tab().view == ViewMode::Details,
                 )
                 .clicked()
                 {
@@ -3143,8 +3164,7 @@ impl App {
         }
         if let Some(l) = new_tab {
             let mut t = Tab::new(l);
-            let (h, so, d) = (self.show_hidden, self.sort, self.desc);
-            t.load(h, so, d);
+            t.load();
             self.tabs.insert(self.active + 1, t);
             self.active += 1;
         }
@@ -3188,7 +3208,8 @@ impl App {
                 empty_state(ui, Icon::Search, false, &tr!("status.no_match"), None);
             }
         } else {
-            match self.view {
+            let view = self.tab().view;
+            match view {
                 ViewMode::Details | ViewMode::Tree => self.details(ui, &vis, &mut evs, out),
                 ViewMode::Icons => self.icon_grid(ui, &vis, &mut evs, out),
             }
@@ -3269,8 +3290,8 @@ impl App {
         let (db, sm, ow) = (&self.apps, &self.services, &mut self.open_with);
         let (targets, hover) = (&mut self.drop_targets, self.dnd_hover);
         let rects = &mut self.item_rects;
-        let (sort, desc) = (self.sort, self.desc);
-        let tree = self.view == ViewMode::Tree;
+        let (sort, desc) = (t.sort, t.desc);
+        let tree = t.view == ViewMode::Tree;
         let toggle = &mut self.toggle_expand;
         let scroll_to = t.scroll_to;
         // Cửa sổ hẹp: ẩn bớt cột (Kiểu trước, rồi Ngày sửa) để Tên và Kích thước luôn đọc được
@@ -4137,7 +4158,7 @@ impl App {
     }
 
     fn reload_tab_of(&self, t: &mut Tab) {
-        t.load(self.show_hidden, self.sort, self.desc);
+        t.load();
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
