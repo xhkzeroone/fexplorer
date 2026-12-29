@@ -473,12 +473,251 @@ pub struct Drive {
     pub removable: bool,
     /// Ổ đĩa chứa phân vùng (để tắt nguồn khi đẩy ra), vd. /dev/sdb
     pub disk: String,
+    /// Điện thoại cắm cáp: không phải thiết bị khối; `device` là `usb:<cổng>`. Android gắn bằng
+    /// FUSE MTP vào `mount` (gỡ được), iPhone mở qua kio-fuse (không bao giờ "mounted").
+    pub phone: Option<Phone>,
+}
+
+/// Điện thoại cắm cáp USB.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phone {
+    /// iPhone, iPad (AFC, cần usbmuxd và bấm "Tin cậy" trên máy)
+    Apple,
+    /// Android ở chế độ truyền tệp (MTP)
+    Android,
+}
+
+/// Thư mục chứa các điểm gắn điện thoại Android (một thư mục mỗi máy, theo tên máy).
+fn phones_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("fexplorer-phones")
+}
+
+fn is_mount_point(p: &Path) -> bool {
+    let want = p.display().to_string().replace(' ', "\\040");
+    fs::read_to_string("/proc/mounts")
+        .unwrap_or_default()
+        .lines()
+        .any(|l| l.split_whitespace().nth(1) == Some(want.as_str()))
+}
+
+/// Điện thoại đang cắm cáp, theo /sys/bus/usb: Apple theo mã hãng 05ac (iPhone, iPad, iPod),
+/// Android theo giao diện USB tên "MTP" (chỉ có khi máy đặt chế độ truyền tệp).
+fn phones() -> Vec<Drive> {
+    phones_in(Path::new("/sys/bus/usb/devices"))
+}
+
+fn phones_in(sys: &Path) -> Vec<Drive> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(sys) else {
+        return out;
+    };
+    let mut devs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+    devs.sort();
+    let read = |p: &Path, f: &str| {
+        fs::read_to_string(p.join(f))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    for d in &devs {
+        let name = d
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        // thiết bị (1-2), không phải giao diện (1-2:1.0) hay hub gốc (usb1)
+        if name.contains(':') || name.starts_with("usb") {
+            continue;
+        }
+        let product = read(d, "product");
+        let kind = if read(d, "idVendor") == "05ac"
+            && ["iPhone", "iPad", "iPod"]
+                .iter()
+                .any(|k| product.contains(k))
+        {
+            Phone::Apple
+        } else if devs.iter().any(|i| {
+            i.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with(&format!("{name}:")))
+                && read(i, "interface") == "MTP"
+        }) {
+            Phone::Android
+        } else {
+            continue;
+        };
+        let label = if product.is_empty() {
+            match kind {
+                Phone::Apple => "iPhone".into(),
+                Phone::Android => "Android".into(),
+            }
+        } else {
+            product.replace('_', " ")
+        };
+        let mount = match kind {
+            Phone::Android => phones_dir().join(label.replace('/', "-")),
+            Phone::Apple => PathBuf::new(),
+        };
+        let mounted = kind == Phone::Android && is_mount_point(&mount);
+        out.push(Drive {
+            device: format!("usb:{name}"),
+            mount,
+            fstype: match kind {
+                Phone::Apple => "AFC".into(),
+                Phone::Android => "MTP".into(),
+            },
+            total: 0,
+            free: 0,
+            label,
+            mounted,
+            removable: false,
+            disk: String::new(),
+            phone: Some(kind),
+        });
+    }
+    out
+}
+
+/// Gắn điện thoại để duyệt như thư mục và trả về thư mục của nó.
+/// - Android: công cụ FUSE MTP (aft-mtp-mount của android-file-transfer, simple-mtpfs, jmtpfs
+///   hay mtpfs, cái nào có) vào `mount`.
+/// - iPhone: kio-fuse gắn `afc:/` (KIO afc của kio-extras, cần usbmuxd), rồi vào thư mục của
+///   máy (máy duy nhất, hoặc trùng tên); nhiều máy thì trả về gốc.
+pub fn mount_phone(kind: Phone, label: &str, mount: &Path) -> Result<PathBuf, String> {
+    match kind {
+        Phone::Android => mount_mtp(mount),
+        Phone::Apple => mount_afc(label),
+    }
+}
+
+fn mount_mtp(mount: &Path) -> Result<PathBuf, String> {
+    if is_mount_point(mount) {
+        return Ok(mount.to_path_buf());
+    }
+    fs::create_dir_all(mount).map_err(|e| e.to_string())?;
+    let tools = ["aft-mtp-mount", "simple-mtpfs", "jmtpfs", "mtpfs"];
+    let Some(tool) = tools.iter().find(|t| which(t)) else {
+        let _ = fs::remove_dir(mount);
+        return Err(tr!("err.no_mtp_tool"));
+    };
+    let o = std::process::Command::new(tool)
+        .arg(mount)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("{tool}: {e}"))?;
+    // công cụ FUSE tự chạy nền khi đã gắn xong; chờ thêm một chút cho chắc
+    for _ in 0..20 {
+        if is_mount_point(mount) {
+            return Ok(mount.to_path_buf());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    }
+    let _ = fs::remove_dir(mount);
+    let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
+    Err(if e.is_empty() {
+        tr!("err.phone_locked")
+    } else {
+        e
+    })
+}
+
+/// Gỡ điện thoại Android đã gắn bằng FUSE.
+pub fn unmount_phone(mount: &Path) -> Result<(), String> {
+    let tool = if which("fusermount3") {
+        "fusermount3"
+    } else {
+        "fusermount"
+    };
+    let o = std::process::Command::new(tool)
+        .arg("-u")
+        .arg(mount)
+        .output()
+        .map_err(|e| format!("{tool}: {e}"))?;
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    }
+    let _ = fs::remove_dir(mount);
+    Ok(())
+}
+
+fn which(cmd: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
+}
+
+fn mount_afc(label: &str) -> Result<PathBuf, String> {
+    let o = std::process::Command::new("busctl")
+        .args([
+            "--user",
+            "--timeout=60",
+            "call",
+            "org.kde.KIOFuse",
+            "/org/kde/KIOFuse",
+            "org.kde.KIOFuse.VFS",
+            "mountUrl",
+            "s",
+            "afc:/",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("busctl: {e}"))?;
+    if !o.status.success() {
+        let e = String::from_utf8_lossy(&o.stderr).trim().to_string();
+        return Err(if e.is_empty() { "kio-fuse".into() } else { e });
+    }
+    // `s "/run/user/1000/kio-fuse-AbCd/afc"`
+    let out = String::from_utf8_lossy(&o.stdout);
+    let root = out
+        .trim()
+        .strip_prefix("s ")
+        .map(|v| v.trim_matches('"').replace("\\\"", "\""))
+        .ok_or_else(|| out.trim().to_string())?;
+    let root = PathBuf::from(root);
+    let subs: Vec<PathBuf> = fs::read_dir(&root)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    if subs.is_empty() {
+        // usbmuxd chưa chạy, hay chưa bấm "Tin cậy" trên iPhone
+        return Err(tr!("err.iphone_trust"));
+    }
+    let low = label.to_lowercase();
+    let by_name = subs.iter().find(|p| {
+        p.file_name()
+            .is_some_and(|n| n.to_string_lossy().to_lowercase() == low)
+    });
+    Ok(match (by_name, subs.len()) {
+        (Some(p), _) => p.clone(),
+        (None, 1) => subs[0].clone(),
+        _ => root,
+    })
+}
+
+/// `p` là thư mục gốc của một điện thoại đã gắn (…/fexplorer-phones/<máy>, hay
+/// …/kio-fuse-XXXX/afc/<máy>)?
+pub fn phone_dir_kind(p: &Path) -> Option<Phone> {
+    let parent = p.parent()?;
+    if parent == phones_dir() {
+        return Some(Phone::Android);
+    }
+    let base = parent.parent()?;
+    if !base.file_name()?.to_string_lossy().starts_with("kio-fuse-") {
+        return None;
+    }
+    match parent.file_name()?.to_str()? {
+        "mtp" => Some(Phone::Android),
+        "afc" => Some(Phone::Apple),
+        _ => None,
+    }
 }
 
 impl Drive {
     /// Ổ của hệ thống (/, /home…): không cho tháo
     pub fn is_system(&self) -> bool {
-        self.mounted
+        self.phone.is_none()
+            && self.mounted
             && !(self.mount.starts_with("/run/media")
                 || self.mount.starts_with("/media")
                 || self.mount.starts_with("/mnt"))
@@ -495,6 +734,10 @@ pub fn drives_signature() -> String {
             .collect();
         v.sort();
         s.push_str(&v.join(","));
+    }
+    // điện thoại cắm / rút, hay đổi sang chế độ truyền tệp
+    for d in phones() {
+        s.push_str(&d.device);
     }
     s
 }
@@ -651,10 +894,12 @@ pub fn drives() -> Vec<Drive> {
             label,
             mounted,
             removable,
+            phone: None,
         });
     }
-    // Ổ hệ thống trước, rồi ổ trong máy, rồi USB
+    // Ổ hệ thống trước, rồi ổ trong máy, rồi USB, rồi điện thoại
     out.sort_by_key(|d| (!d.is_system(), d.removable, d.label.to_lowercase()));
+    out.extend(phones());
     out
 }
 
@@ -1015,5 +1260,44 @@ mod zip_tests {
         let (c2, _) = extract_zip(&zp, &dir).unwrap();
         assert!(c2.iter().all(|p| !c.contains(p)));
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod phone_tests {
+    use super::*;
+
+    #[test]
+    fn finds_iphone_and_android_by_sysfs() {
+        let root = std::env::temp_dir().join(format!("fx-usb-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let put = |dir: &str, f: &str, v: &str| {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join(f), format!("{v}\n")).unwrap();
+        };
+        put("usb3", "product", "xHCI Host Controller");
+        put("3-1", "idVendor", "05ac");
+        put("3-1", "product", "iPhone");
+        put("3-2", "idVendor", "18d1");
+        put("3-2", "product", "Pixel_7");
+        put("3-2:1.0", "interface", "MTP");
+        put("3-3", "idVendor", "046d");
+        put("3-3", "product", "USB Mouse");
+        put("3-3:1.0", "interface", "HID");
+        let v = phones_in(&root);
+        let _ = fs::remove_dir_all(&root);
+        let got: Vec<(&str, &str, Option<Phone>)> = v
+            .iter()
+            .map(|d| (d.device.as_str(), d.label.as_str(), d.phone))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("usb:3-1", "iPhone", Some(Phone::Apple)),
+                ("usb:3-2", "Pixel 7", Some(Phone::Android))
+            ]
+        );
+        assert_eq!(phone_dir_kind(&v[1].mount), Some(Phone::Android));
+        assert!(!v[1].mounted && !v[1].is_system());
     }
 }

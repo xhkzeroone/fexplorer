@@ -121,6 +121,9 @@ err:
   unsafe_path: "Skipped \"%{name}\": path leaves the destination folder"
   mount: "Couldn't mount: %{e}"
   unmount: "Couldn't unmount: %{e}"
+  no_mtp_tool: "No tool to read Android phones. Install android-file-transfer (or jmtpfs) and try again"
+  phone_locked: "Couldn't open the phone. Unlock it and choose File transfer (MTP), then try again"
+  iphone_trust: "No iPhone found. Install and start usbmuxd, unlock the iPhone and tap Trust, then try again"
   launch: "Couldn't start %{app}: %{e}"
   title: Something went wrong
   self_copy: "Can't copy \"%{name}\" into itself"

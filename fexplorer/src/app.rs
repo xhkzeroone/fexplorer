@@ -2279,28 +2279,25 @@ impl eframe::App for App {
 impl App {
     fn tabs_bar(&mut self, ui: &mut Ui, out: &mut Vec<Action>) {
         let ctx = ui.ctx().clone();
-        let titles: Vec<(String, Option<String>, bool)> = self
+        // icon của tab = icon của nơi đó ở menu trái (This PC, Home, Music…, ổ đĩa, Thùng rác)
+        let titles: Vec<(String, Option<String>, TabIcon)> = self
             .tabs
             .iter()
             .map(|t| {
                 (
                     t.loc.title(),
                     t.loc.dir().map(|d| d.display().to_string()),
-                    t.loc == Loc::ThisPc,
+                    place_tab_icon(&t.loc, &self.drives),
                 )
             })
             .collect();
         let events = w11ui::chrome::title_bar(ui, "titlebar", |ui| {
             let tabs: Vec<w11ui::tabs::Tab<'_>> = titles
                 .iter()
-                .map(|(title, tip, pc)| w11ui::tabs::Tab {
+                .map(|(title, tip, icon)| w11ui::tabs::Tab {
                     title,
                     tooltip: tip.as_deref(),
-                    icon: if *pc {
-                        TabIcon::Place(Icon::Pc)
-                    } else {
-                        TabIcon::Folder
-                    },
+                    icon: icon.clone(),
                     modified: false,
                 })
                 .collect();
@@ -3123,7 +3120,9 @@ impl App {
                                 false,
                                 |ui, r| drive_icon(ui, r, d),
                             );
-                            let resp = resp.on_hover_text(if d.mounted {
+                            let resp = resp.on_hover_text(if d.phone.is_some() {
+                                format!("{} · USB", d.fstype)
+                            } else if d.mounted {
                                 d.mount.display().to_string()
                             } else {
                                 format!("{} · {}", d.device, tr!("place.not_mounted"))
@@ -3828,15 +3827,18 @@ impl App {
                         drive_icon(ui, ir, d);
                         let x = rect.min.x + 80.0;
                         // Chi tiết kỹ thuật (thiết bị, định dạng, điểm mount) chỉ ở tooltip
-                        let tip = if d.mounted {
+                        let tip = if d.phone.is_some() {
+                            format!("{} · USB", d.fstype)
+                        } else if d.mounted {
                             format!("{}\n{} · {}", d.mount.display(), d.fstype, d.device)
                         } else {
                             format!("{} · {}", d.fstype, d.device)
                         };
                         let resp = resp.on_hover_text(tip);
                         // ổ chưa mount, tên đã có dung lượng ("203 GB Volume"): chỉ một dòng tên
-                        let show_size =
-                            !d.mounted && !d.label.contains(&fsutil::human_size(d.total));
+                        let show_size = !d.mounted
+                            && d.total > 0
+                            && !d.label.contains(&fsutil::human_size(d.total));
                         let ty = if d.mounted {
                             rect.min.y + 20.0
                         } else if show_size {
@@ -4114,6 +4116,16 @@ impl App {
                     }
                     return;
                 }
+                if let Some(kind) = d.phone {
+                    // điện thoại: gắn bằng FUSE (Android) hay kio-fuse (iPhone), có thể chậm vài giây
+                    self.set_status(ctx, tr!("status.mounting", name = d.label));
+                    let (label, mount) = (d.label.clone(), d.mount.clone());
+                    self.spawn_job(ctx, move || JobMsg::Mounted {
+                        result: fsutil::mount_phone(kind, &label, &mount),
+                        new_tab,
+                    });
+                    return;
+                }
                 self.set_status(ctx, tr!("status.mounting", name = d.label));
                 // udisks hỏi mật khẩu qua polkit (hộp thoại của KDE) nếu ổ cần quyền
                 self.spawn_job(ctx, move || {
@@ -4141,7 +4153,9 @@ impl App {
                 }
                 self.spawn_job(ctx, move || {
                     let mut err = None;
-                    if d.mounted {
+                    if d.phone.is_some() {
+                        err = fsutil::unmount_phone(&d.mount).err();
+                    } else if d.mounted {
                         err = udisks(&["unmount", "-b", &d.device]).err();
                     }
                     if err.is_none() && eject {
@@ -4753,6 +4767,27 @@ fn special_dir(p: &Path) -> Option<Icon> {
     map.iter().find(|(d, _)| d == p).map(|(_, i)| *i)
 }
 
+/// Icon trên tab, giống icon của nơi đó ở menu trái: This PC, thư mục đặc biệt, Thùng rác,
+/// gốc của một ổ đĩa; thư mục khác là icon thư mục.
+fn place_tab_icon(loc: &Loc, drives: &[Drive]) -> TabIcon {
+    let Some(p) = loc.dir() else {
+        return TabIcon::Place(Icon::Pc);
+    };
+    if p == fsutil::trash_dir().as_path() {
+        return TabIcon::Place(Icon::Trash);
+    }
+    if let Some(i) = special_dir(p) {
+        return TabIcon::Place(i);
+    }
+    if let Some(d) = drives.iter().find(|d| d.mounted && d.mount == p) {
+        return TabIcon::Drive(drive_kind(d));
+    }
+    if let Some(ph) = fsutil::phone_dir_kind(p) {
+        return TabIcon::Drive(phone_icon(ph));
+    }
+    TabIcon::Folder
+}
+
 /// Icon của một mục trong danh sách: thư mục đặc biệt, thư mục, hay file (theo icon theme).
 fn entry_icon(ui: &Ui, r: Rect, e: &fsutil::Entry) {
     if e.is_dir {
@@ -4932,15 +4967,27 @@ enum DriveReq {
     Unmount { dev: String, eject: bool },
 }
 
-fn drive_icon(ui: &Ui, r: Rect, d: &Drive) {
-    let kind = if d.removable {
+fn drive_kind(d: &Drive) -> icons::DriveKind {
+    if let Some(p) = d.phone {
+        phone_icon(p)
+    } else if d.removable {
         icons::DriveKind::Usb
     } else if d.mounted && d.mount == Path::new("/") {
         icons::DriveKind::System
     } else {
         icons::DriveKind::Disk
-    };
-    icons::paint_drive(ui.painter(), r, kind);
+    }
+}
+
+fn phone_icon(p: fsutil::Phone) -> icons::DriveKind {
+    match p {
+        fsutil::Phone::Apple => icons::DriveKind::Iphone,
+        fsutil::Phone::Android => icons::DriveKind::Android,
+    }
+}
+
+fn drive_icon(ui: &Ui, r: Rect, d: &Drive) {
+    icons::paint_drive(ui.painter(), r, drive_kind(d));
 }
 
 /// Menu chuột phải của ổ đĩa (menu trái và This PC)

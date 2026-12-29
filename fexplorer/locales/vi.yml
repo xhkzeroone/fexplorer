@@ -121,6 +121,9 @@ err:
   unsafe_path: "Bỏ qua \"%{name}\": đường dẫn ra ngoài thư mục đích"
   mount: "Không mount được: %{e}"
   unmount: "Không tháo được: %{e}"
+  no_mtp_tool: "Chưa có công cụ đọc điện thoại Android. Cài gói android-file-transfer (hoặc jmtpfs) rồi thử lại"
+  phone_locked: "Không mở được điện thoại. Mở khoá máy và chọn chế độ Truyền tệp (MTP) rồi thử lại"
+  iphone_trust: "Không thấy iPhone. Cài và bật usbmuxd, mở khoá iPhone và bấm Tin cậy rồi thử lại"
   launch: "Không khởi chạy được %{app}: %{e}"
   title: Có lỗi xảy ra
   self_copy: "Không thể chép \"%{name}\" vào chính nó"
