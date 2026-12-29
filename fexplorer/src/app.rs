@@ -3635,35 +3635,18 @@ impl App {
                                 );
                                 let thumb = (e.kind == Kind::Image && e.size < 40 * 1024 * 1024)
                                     || e.kind == Kind::Video;
-                                // Thumbnail chưa có: hiện icon loại file (như Dolphin) chứ không hiện vòng xoay
-                                let img = thumb.then(|| {
-                                    egui::Image::new(format!("file://{}", e.path.display()))
-                                        .maintain_aspect_ratio(true)
-                                        .fit_to_exact_size(icon_rect.size())
-                                        .corner_radius(3)
-                                        .show_loading_spinner(false)
-                                });
-                                // cỡ thật của ảnh, để vẽ đúng tỉ lệ (không kéo giãn thành ô vuông)
-                                let ready = img.as_ref().and_then(|i| {
-                                    match i.load_for_size(ui.ctx(), icon_rect.size()) {
-                                        Ok(egui::load::TexturePoll::Ready { texture }) => {
-                                            Some(texture.size)
-                                        }
-                                        _ => None,
-                                    }
-                                });
-                                match (img, ready) {
-                                    (Some(img), Some(size)) => {
-                                        let k = (icon_rect.width() / size.x.max(1.0))
-                                            .min(icon_rect.height() / size.y.max(1.0));
-                                        let fit =
-                                            Rect::from_center_size(icon_rect.center(), size * k);
-                                        img.paint_at(ui, fit);
-                                        if e.kind == Kind::Video {
-                                            play_badge(ui.painter(), icon_rect.center());
-                                        }
-                                    }
-                                    _ => entry_icon(ui, icon_rect, e),
+                                // thumbnail đúng tỉ lệ ảnh (w11ui); chưa có thì hiện icon loại file
+                                // (như Dolphin) chứ không hiện vòng xoay
+                                let shown = thumb
+                                    && icons::thumbnail(
+                                        ui,
+                                        icon_rect,
+                                        &format!("file://{}", e.path.display()),
+                                        e.kind == Kind::Video,
+                                        3,
+                                    );
+                                if !shown {
+                                    entry_icon(ui, icon_rect, e);
                                 }
                                 let name_rect = Rect::from_min_max(
                                     pos2(rect.min.x + 4.0, rect.min.y + 78.0),
@@ -5069,22 +5052,6 @@ fn empty_state(ui: &mut Ui, icon: Icon, error: bool, title: &str, line: Option<&
             ui.label(RichText::new(l).color(c.text_secondary));
         }
     });
-}
-
-/// Nút "play" tròn mờ vẽ lên thumbnail video.
-fn play_badge(p: &egui::Painter, c: egui::Pos2) {
-    p.circle_filled(c, 13.0, Color32::from_black_alpha(140));
-    p.circle_stroke(c, 13.0, Stroke::new(1.0, Color32::from_white_alpha(150)));
-    let t = [
-        pos2(c.x - 4.0, c.y - 6.5),
-        pos2(c.x - 4.0, c.y + 6.5),
-        pos2(c.x + 7.0, c.y),
-    ];
-    p.add(egui::Shape::convex_polygon(
-        t.to_vec(),
-        Color32::WHITE,
-        Stroke::NONE,
-    ));
 }
 
 /// Mở cửa sổ mới (tiến trình mới) tại vị trí cho trước.
