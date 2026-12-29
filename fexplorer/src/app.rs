@@ -13,6 +13,7 @@ use egui_extras::{Column, TableBuilder};
 use crate::actions::{Action, MenuState, SortKey, ViewMode};
 use crate::fsutil::{self, Drive, Entry, Kind};
 use crate::preview;
+use crate::servicemenu::{ServiceAction, ServiceMenus};
 use w11ui::ctxmenu;
 use w11ui::dnd::{Dnd, DndEvent, DropAction};
 use w11ui::icons::{self, Icon};
@@ -302,11 +303,15 @@ pub struct App {
     drives_sig: String,
     /// Yêu cầu từ menu trái / This PC: mount rồi mở, tháo, đẩy ra
     drive_req: Option<DriveReq>,
+    /// Nhánh This PC ở menu trái đang bung
+    side_pc_open: bool,
     last_check: f64,
     previewer: preview::Previewer,
     menu: Option<GlobalMenu<Action>>,
     last_title: String,
     apps: AppDb,
+    /// Mục menu chuột phải do ứng dụng khác thêm (service menu KDE); F5 đọc lại
+    services: ServiceMenus,
     dnd: Option<Dnd>,
     /// Kéo tab ra / gộp tab vào giữa các cửa sổ.
     tabdrag: TabDrag,
@@ -331,6 +336,8 @@ pub struct App {
 enum OwReq {
     Launch(String, Vec<PathBuf>),
     Choose(Vec<PathBuf>),
+    /// Mục service menu của ứng dụng khác
+    Service(ServiceAction, Vec<PathBuf>),
 }
 
 /// "Choose another app" dialog state.
@@ -374,6 +381,26 @@ fn save_start_this_pc(v: bool) {
         let _ = fs::write(p, if v { "thispc" } else { "home" });
     }
 }
+
+const CONFIG_SIDE_PC: &str = "fexplorer/sidebar_pc";
+
+/// Nhánh This PC ở menu trái đang bung (hiện các ổ đĩa) hay thu gọn (mặc định).
+fn side_pc_open() -> bool {
+    dirs::config_dir()
+        .and_then(|d| fs::read_to_string(d.join(CONFIG_SIDE_PC)).ok())
+        .is_some_and(|s| s.trim() == "open")
+}
+
+fn save_side_pc_open(v: bool) {
+    if let Some(d) = dirs::config_dir() {
+        let p = d.join(CONFIG_SIDE_PC);
+        let _ = fs::create_dir_all(p.parent().unwrap());
+        let _ = fs::write(p, if v { "open" } else { "closed" });
+    }
+}
+
+/// Cột mũi tên của cây ở menu trái: mọi hàng cấp 1 chừa chỗ này cho icon thẳng hàng, như Windows 11
+const SIDE_TREE: f32 = 16.0;
 
 const CONFIG_PREVIEW: &str = "fexplorer/preview";
 const CONFIG_VIEW: &str = "fexplorer/view";
@@ -518,11 +545,13 @@ impl App {
             drives_at: 0.0,
             drives_sig: fsutil::drives_signature(),
             drive_req: None,
+            side_pc_open: side_pc_open(),
             last_check: 0.0,
             previewer: Default::default(),
             menu,
             last_title: String::new(),
             apps: AppDb::load(),
+            services: ServiceMenus::load(),
             dnd: None,
             tabdrag: TabDrag::new(TAB_MIME),
             dnd_tried: false,
@@ -643,6 +672,56 @@ impl App {
                 msg,
                 errors,
                 select: created,
+            }
+        });
+    }
+
+    /// Giải nén các tệp zip ở luồng nền: `here` = vào thư mục chứa tệp, không thì vào thư mục
+    /// mới cùng tên tệp (như "Giải nén tất cả" của Windows 11).
+    fn extract(&mut self, ctx: &egui::Context, zips: Vec<PathBuf>, here: bool) {
+        self.spawn_job(ctx, move || {
+            let (mut errors, mut select) = (vec![], vec![]);
+            for z in &zips {
+                let name = z
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let Some(parent) = z.parent() else { continue };
+                let dest = if here {
+                    parent.to_path_buf()
+                } else {
+                    let stem = z
+                        .file_stem()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| name.clone());
+                    let d = fsutil::unique_dest(parent, &stem);
+                    if let Err(e) = fs::create_dir(&d) {
+                        errors.push(format!("{name}: {e}"));
+                        continue;
+                    }
+                    d
+                };
+                match fsutil::extract_zip(z, &dest) {
+                    Ok((created, errs)) => {
+                        errors.extend(errs.into_iter().map(|e| format!("{name}: {e}")));
+                        if here {
+                            select.extend(created);
+                        } else {
+                            select.push(dest);
+                        }
+                    }
+                    Err(e) => {
+                        errors.push(format!("{name}: {e}"));
+                        if !here {
+                            let _ = fs::remove_dir(&dest);
+                        }
+                    }
+                }
+            }
+            JobMsg::Done {
+                msg: tr!("status.extracted", n = zips.len()),
+                errors,
+                select,
             }
         });
     }
@@ -853,6 +932,12 @@ impl App {
                     crate::pins::unpin(&targets);
                 }
             }
+            ExtractAll | ExtractHere => {
+                let zips: Vec<PathBuf> = sel.into_iter().filter(|p| fsutil::is_zip(p)).collect();
+                if !zips.is_empty() {
+                    self.extract(ctx, zips, a == ExtractHere);
+                }
+            }
             CopyPath => {
                 let text = if sel.is_empty() {
                     cur_dir.map(|d| d.display().to_string()).unwrap_or_default()
@@ -902,6 +987,7 @@ impl App {
             Refresh => {
                 self.reload_all();
                 self.drives = fsutil::drives();
+                self.services = ServiceMenus::load();
             }
             SortBy(k) => {
                 if self.sort == k {
@@ -1429,10 +1515,6 @@ impl App {
 // ---------------------------------------------------------------------------------------------
 // Menu chuột phải
 
-fn mi(ui: &mut Ui, out: &mut Vec<Action>, text: &str, sc: &str, a: Action, enabled: bool) {
-    mii(ui, out, None, text, sc, a, enabled)
-}
-
 /// Mục menu kiểu Windows 11 có icon nét bên trái.
 fn mii(
     ui: &mut Ui,
@@ -1528,14 +1610,54 @@ fn open_with_menu(ui: &mut Ui, db: &AppDb, paths: &[PathBuf], req: &mut Option<O
         if !apps.is_empty() {
             ctxmenu::separator(ui);
         }
-        if ctxmenu::item(ui, None, &tr!("act.choose_app"), "", true).clicked() {
+        if ctxmenu::item(ui, Some(Icon::Search), &tr!("act.choose_app"), "", true).clicked() {
             *req = Some(OwReq::Choose(paths.to_vec()));
             ui.close();
         }
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Mục do ứng dụng khác thêm vào menu chuột phải (service menu KDE), sau vạch ngăn.
+fn service_items(ui: &mut Ui, sm: &ServiceMenus, paths: &[PathBuf], req: &mut Option<OwReq>) {
+    let groups = sm.for_paths(paths);
+    if groups.is_empty() {
+        return;
+    }
+    ctxmenu::separator(ui);
+    let row = |ui: &mut Ui, a: &ServiceAction, req: &mut Option<OwReq>| {
+        let icon = a.icon.clone();
+        let paint =
+            move |ui: &Ui, r: Rect, c: Color32| match icon.as_deref().and_then(xdg::icon_uri_ready)
+            {
+                Some(uri) => {
+                    egui::Image::new(uri).paint_at(ui, r);
+                }
+                None => icons::paint_color(ui.painter(), r, Icon::Apps, c, ui.visuals().dark_mode),
+            };
+        if ctxmenu::row(ui, Some(&paint), &a.name, "", true, false, false).clicked() {
+            *req = Some(OwReq::Service(a.clone(), paths.to_vec()));
+            ui.close();
+        }
+    };
+    for g in groups {
+        match g.submenu {
+            None => {
+                for a in g.actions {
+                    row(ui, a, req);
+                }
+            }
+            Some(name) => {
+                ctxmenu::submenu(ui, Some(Icon::Apps), name, |ui| {
+                    ctxmenu::begin(ui);
+                    for a in g.actions {
+                        row(ui, a, req);
+                    }
+                });
+            }
+        }
+    }
+}
+
 /// Menu chuột phải cho mục trong thùng rác (như Recycle Bin của Windows 11)
 fn trash_item_menu(ui: &mut Ui, out: &mut Vec<Action>, paths: &[PathBuf]) {
     use Action::*;
@@ -1581,12 +1703,14 @@ fn trash_item_menu(ui: &mut Ui, out: &mut Vec<Action>, paths: &[PathBuf]) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn item_menu(
     ui: &mut Ui,
     out: &mut Vec<Action>,
     single: bool,
     is_dir: bool,
     db: &AppDb,
+    sm: &ServiceMenus,
     paths: &[PathBuf],
     req: &mut Option<OwReq>,
 ) {
@@ -1645,6 +1769,28 @@ fn item_menu(
         QuickLook,
         true,
     );
+    if paths.iter().all(|p| fsutil::is_zip(p)) {
+        ctxmenu::separator(ui);
+        mii(
+            ui,
+            out,
+            Some(Icon::Extract),
+            &tr!("act.extract_all"),
+            "",
+            ExtractAll,
+            true,
+        );
+        mii(
+            ui,
+            out,
+            Some(Icon::Extract),
+            &tr!("act.extract_here"),
+            "",
+            ExtractHere,
+            true,
+        );
+    }
+    service_items(ui, sm, paths, req);
     ctxmenu::separator(ui);
     mii(
         ui,
@@ -1677,19 +1823,12 @@ fn item_menu(
 }
 
 fn view_sort_items(ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
-    use Action::*;
     ctxmenu::submenu(ui, Some(Icon::ViewIcons), &tr!("act.view"), |ui| {
-        if ctxmenu::check(ui, st.view == ViewMode::Icons, &tr!("act.large_icons")).clicked() {
-            out.push(ViewIcons);
-            ui.close();
-        }
-        if ctxmenu::check(ui, st.view == ViewMode::Details, &tr!("act.details")).clicked() {
-            out.push(ViewDetails);
-            ui.close();
-        }
-        if ctxmenu::check(ui, st.view == ViewMode::Tree, &tr!("act.tree")).clicked() {
-            out.push(ViewTree);
-            ui.close();
+        for (mode, icon, label, sc, a) in view_modes() {
+            if ctxmenu::check_icon(ui, st.view == mode, icon, &label, sc).clicked() {
+                out.push(a);
+                ui.close();
+            }
         }
     });
     ctxmenu::submenu(ui, Some(Icon::Sort), &tr!("act.sort_by"), |ui| {
@@ -1697,11 +1836,44 @@ fn view_sort_items(ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
     });
 }
 
+/// Các kiểu xem của menu Xem: (kiểu, icon, nhãn, phím tắt, hành động).
+fn view_modes() -> [(ViewMode, Icon, String, &'static str, Action); 3] {
+    [
+        (
+            ViewMode::Icons,
+            Icon::ViewIcons,
+            tr!("act.large_icons"),
+            "Ctrl+2",
+            Action::ViewIcons,
+        ),
+        (
+            ViewMode::Details,
+            Icon::ViewDetails,
+            tr!("act.details"),
+            "Ctrl+1",
+            Action::ViewDetails,
+        ),
+        (
+            ViewMode::Tree,
+            Icon::ViewTree,
+            tr!("act.tree"),
+            "Ctrl+3",
+            Action::ViewTree,
+        ),
+    ]
+}
+
 fn sort_menu(ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
     use Action::*;
     ctxmenu::begin(ui);
     for k in SortKey::ALL {
-        if ctxmenu::check(ui, st.sort == k, &k.label()).clicked() {
+        let icon = match k {
+            SortKey::Name => Icon::Rename,
+            SortKey::Modified => Icon::Clock,
+            SortKey::Type => Icon::Tag,
+            SortKey::Size => Icon::Size,
+        };
+        if ctxmenu::check_icon(ui, st.sort == k, icon, &k.label(), "").clicked() {
             out.push(if st.sort == k {
                 if st.desc {
                     SortAscending
@@ -1715,17 +1887,24 @@ fn sort_menu(ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
         }
     }
     ctxmenu::separator(ui);
-    if ctxmenu::check(ui, !st.desc, &tr!("act.ascending")).clicked() {
+    if ctxmenu::check_icon(ui, !st.desc, Icon::Up, &tr!("act.ascending"), "").clicked() {
         out.push(SortAscending);
         ui.close();
     }
-    if ctxmenu::check(ui, st.desc, &tr!("act.descending")).clicked() {
+    if ctxmenu::check_icon(ui, st.desc, Icon::Down, &tr!("act.descending"), "").clicked() {
         out.push(SortDescending);
         ui.close();
     }
 }
 
-fn bg_menu(ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
+fn bg_menu(
+    ui: &mut Ui,
+    out: &mut Vec<Action>,
+    st: &MenuState,
+    sm: &ServiceMenus,
+    dir: Option<&Path>,
+    req: &mut Option<OwReq>,
+) {
     use Action::*;
     ctxmenu::begin(ui);
     view_sort_items(ui, out, st);
@@ -1811,9 +1990,13 @@ fn bg_menu(ui: &mut Ui, out: &mut Vec<Action>, st: &MenuState) {
         OpenTerminal,
         true,
     );
-    if ctxmenu::check(ui, st.hidden, &tr!("act.hidden_items")).clicked() {
+    if ctxmenu::check_icon(ui, st.hidden, Icon::Eye, &tr!("act.hidden_items"), "Ctrl+H").clicked() {
         out.push(ToggleHidden);
         ui.close();
+    }
+    // Mục của ứng dụng khác cho thư mục đang xem (vd. "Mở Ghostty ở đây")
+    if let Some(d) = dir {
+        service_items(ui, sm, &[d.to_path_buf()], req);
     }
     ctxmenu::separator(ui);
     mii(
@@ -2365,15 +2548,24 @@ impl App {
                         egui::Popup::menu(&r).show(|ui| {
                             ctxmenu::begin(ui);
                             ui.set_min_width(200.0);
-                            mi(
+                            mii(
                                 ui,
                                 out,
-                                &*tr!("act.folder"),
+                                Some(Icon::NewFolder),
+                                &tr!("act.folder"),
                                 "Ctrl+Shift+N",
                                 NewFolder,
                                 true,
                             );
-                            mi(ui, out, &*tr!("act.text_document"), "", NewFile, true);
+                            mii(
+                                ui,
+                                out,
+                                Some(Icon::Rename),
+                                &tr!("act.text_document"),
+                                "",
+                                NewFile,
+                                true,
+                            );
                         });
                     });
                     group_sep(ui);
@@ -2472,30 +2664,35 @@ impl App {
                     egui::Popup::menu(&r).show(|ui| {
                         ctxmenu::begin(ui);
                         ui.set_min_width(200.0);
-                        for (on, label, a) in [
-                            (
-                                st.view == ViewMode::Details,
-                                tr!("act.details"),
-                                ViewDetails,
-                            ),
-                            (st.view == ViewMode::Tree, tr!("act.tree"), ViewTree),
-                            (
-                                st.view == ViewMode::Icons,
-                                tr!("act.large_icons"),
-                                ViewIcons,
-                            ),
-                        ] {
-                            if ctxmenu::check(ui, on, &label).clicked() {
+                        for (mode, icon, label, sc, a) in view_modes() {
+                            if ctxmenu::check_icon(ui, st.view == mode, icon, &label, sc).clicked()
+                            {
                                 out.push(a);
                                 ui.close();
                             }
                         }
                         ctxmenu::separator(ui);
-                        if ctxmenu::check(ui, st.preview, &tr!("act.preview_pane")).clicked() {
+                        if ctxmenu::check_icon(
+                            ui,
+                            st.preview,
+                            Icon::PreviewPane,
+                            &tr!("act.preview_pane"),
+                            "Alt+P",
+                        )
+                        .clicked()
+                        {
                             out.push(TogglePreview);
                             ui.close();
                         }
-                        if ctxmenu::check(ui, st.hidden, &tr!("act.hidden_items")).clicked() {
+                        if ctxmenu::check_icon(
+                            ui,
+                            st.hidden,
+                            Icon::Eye,
+                            &tr!("act.hidden_items"),
+                            "Ctrl+H",
+                        )
+                        .clicked()
+                        {
                             out.push(ToggleHidden);
                             ui.close();
                         }
@@ -2504,57 +2701,108 @@ impl App {
                     egui::Popup::menu(&r).show(|ui| {
                         ctxmenu::begin(ui);
                         ui.set_min_width(230.0);
-                        mi(ui, out, &*tr!("act.select_all"), "Ctrl+A", SelectAll, true);
-                        mi(ui, out, &*tr!("act.select_none"), "Esc", SelectNone, sel);
-                        mi(
+                        mii(
                             ui,
                             out,
-                            &*tr!("act.invert_selection"),
+                            Some(Icon::SelectAll),
+                            &tr!("act.select_all"),
+                            "Ctrl+A",
+                            SelectAll,
+                            true,
+                        );
+                        mii(
+                            ui,
+                            out,
+                            Some(Icon::SelectNone),
+                            &tr!("act.select_none"),
+                            "Esc",
+                            SelectNone,
+                            sel,
+                        );
+                        mii(
+                            ui,
+                            out,
+                            Some(Icon::InvertSelection),
+                            &tr!("act.invert_selection"),
                             "Ctrl+I",
                             InvertSelection,
                             true,
                         );
                         ctxmenu::separator(ui);
-                        mi(
+                        mii(
                             ui,
                             out,
-                            &*tr!("act.copy_path"),
+                            Some(Icon::Link),
+                            &tr!("act.copy_path"),
                             "Ctrl+Shift+C",
                             CopyPath,
                             true,
                         );
-                        mi(
+                        mii(
                             ui,
                             out,
-                            &*tr!("act.open_terminal"),
+                            Some(Icon::Terminal),
+                            &tr!("act.open_terminal"),
                             "Shift+F4",
                             OpenTerminal,
                             st.in_dir,
                         );
-                        mi(
+                        mii(
                             ui,
                             out,
-                            &*tr!("act.properties"),
+                            Some(Icon::Info),
+                            &tr!("act.properties"),
                             "Alt+Enter",
                             Properties,
                             true,
                         );
                         ctxmenu::separator(ui);
-                        ctxmenu::submenu(ui, None, &tr!("act.open_to"), |ui| {
+                        ctxmenu::submenu(ui, Some(Icon::Home), &tr!("act.open_to"), |ui| {
                             ctxmenu::begin(ui);
-                            if ctxmenu::check(ui, st.start_this_pc, &tr!("place.this_pc")).clicked()
+                            if ctxmenu::check_icon(
+                                ui,
+                                st.start_this_pc,
+                                Icon::Pc,
+                                &tr!("place.this_pc"),
+                                "",
+                            )
+                            .clicked()
                             {
                                 out.push(SetStartThisPc(true));
                                 ui.close();
                             }
-                            if ctxmenu::check(ui, !st.start_this_pc, &tr!("place.home")).clicked() {
+                            if ctxmenu::check_icon(
+                                ui,
+                                !st.start_this_pc,
+                                Icon::Home,
+                                &tr!("place.home"),
+                                "",
+                            )
+                            .clicked()
+                            {
                                 out.push(SetStartThisPc(false));
                                 ui.close();
                             }
                         });
                         ctxmenu::separator(ui);
-                        mi(ui, out, &*tr!("act.shortcuts"), "", Shortcuts, true);
-                        mi(ui, out, &*tr!("act.about"), "", About, true);
+                        mii(
+                            ui,
+                            out,
+                            Some(Icon::Keyboard),
+                            &tr!("act.shortcuts"),
+                            "",
+                            Shortcuts,
+                            true,
+                        );
+                        mii(
+                            ui,
+                            out,
+                            Some(Icon::Help),
+                            &tr!("act.about"),
+                            "",
+                            About,
+                            true,
+                        );
                     });
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2665,6 +2913,7 @@ impl App {
         let place_req: std::cell::Cell<Option<PlaceReq>> = std::cell::Cell::new(None);
         let mut new_tab: Option<Loc> = None;
         let mut unpin: Option<PathBuf> = None;
+        let mut side_open = self.side_pc_open;
         egui::Panel::left("side")
             .resizable(true)
             .default_size(210.0)
@@ -2686,7 +2935,8 @@ impl App {
                                    loc: Option<Loc>,
                                    indent: f32| {
                             let Some(loc) = loc else { return };
-                            let resp = icons::side_row(ui, icon, label, cur == loc, indent);
+                            let resp =
+                                icons::side_row(ui, icon, label, cur == loc, SIDE_TREE + indent);
                             resp.context_menu(|ui| place_menu(ui, &loc, &place_req));
                             if resp.clicked() {
                                 go.set(Some(loc));
@@ -2759,7 +3009,7 @@ impl App {
                                 ui,
                                 &name,
                                 cur == loc,
-                                0.0,
+                                SIDE_TREE,
                                 true,
                                 |ui, r| match special_dir(p) {
                                     Some(ic) => icons::place(ui, r, ic),
@@ -2807,14 +3057,51 @@ impl App {
                             crate::pins::move_to(&pins[a], &pins[b]);
                         }
                         ui.separator();
-                        row(ui, Icon::Pc, &*tr!("place.this_pc"), Some(Loc::ThisPc), 0.0);
-                        for d in &self.drives {
+                        // This PC là một nhánh cây: bấm mũi tên (hoặc nhấp đúp) để bung ra các ổ đĩa
+                        let pc = icons::side_row(
+                            ui,
+                            Icon::Pc,
+                            &tr!("place.this_pc"),
+                            cur == Loc::ThisPc,
+                            SIDE_TREE,
+                        );
+                        pc.context_menu(|ui| place_menu(ui, &Loc::ThisPc, &place_req));
+                        let cr = Rect::from_center_size(
+                            pos2(pc.rect.min.x + 15.0, pc.rect.center().y),
+                            vec2(16.0, pc.rect.height()),
+                        );
+                        let chev = ui.interact(cr, pc.id.with("chev"), Sense::click());
+                        let open = ui.ctx().animate_bool(chev.id, side_open);
+                        if ui.is_rect_visible(cr) {
+                            let col = if chev.hovered() {
+                                ui.visuals().strong_text_color()
+                            } else {
+                                ui.visuals().weak_text_color()
+                            };
+                            let ar = Rect::from_center_size(cr.center(), vec2(10.0, 10.0));
+                            let icon = if open > 0.5 {
+                                Icon::ChevronDown
+                            } else {
+                                Icon::ChevronRight
+                            };
+                            icons::paint(ui.painter(), ar, icon, col);
+                        }
+                        if chev.clicked() || pc.double_clicked() {
+                            side_open = !side_open;
+                        } else if pc.clicked() {
+                            go.set(Some(Loc::ThisPc));
+                        }
+                        for d in self.drives.iter().filter(|_| side_open) {
                             let label = d.label.clone();
                             let sel = d.mounted && cur == Loc::Dir(d.mount.clone());
-                            let resp =
-                                icons::side_row_custom(ui, &label, sel, 14.0, false, |ui, r| {
-                                    drive_icon(ui, r, d)
-                                });
+                            let resp = icons::side_row_custom(
+                                ui,
+                                &label,
+                                sel,
+                                SIDE_TREE + 16.0,
+                                false,
+                                |ui, r| drive_icon(ui, r, d),
+                            );
                             let resp = resp.on_hover_text(if d.mounted {
                                 d.mount.display().to_string()
                             } else {
@@ -2838,6 +3125,10 @@ impl App {
                         );
                     });
             });
+        if side_open != self.side_pc_open {
+            self.side_pc_open = side_open;
+            save_side_pc_open(side_open);
+        }
         if let Some(l) = go.into_inner() {
             self.nav_to = Some(l);
         }
@@ -2916,7 +3207,9 @@ impl App {
             }
             self.reload_tab(self.active);
         }
-        bg.context_menu(|ui| bg_menu(ui, out, st));
+        let dir = self.tabs[self.active].loc.dir().map(Path::to_path_buf);
+        let (sm, ow) = (&self.services, &mut self.open_with);
+        bg.context_menu(|ui| bg_menu(ui, out, st, sm, dir.as_deref(), ow));
         self.apply_row_events(evs);
     }
 
@@ -2973,7 +3266,7 @@ impl App {
     fn details(&mut self, ui: &mut Ui, vis: &[usize], evs: &mut Vec<RowEv>, out: &mut Vec<Action>) {
         let t = &self.tabs[self.active];
         let rename = &mut self.rename;
-        let (db, ow) = (&self.apps, &mut self.open_with);
+        let (db, sm, ow) = (&self.apps, &self.services, &mut self.open_with);
         let (targets, hover) = (&mut self.drop_targets, self.dnd_hover);
         let rects = &mut self.item_rects;
         let (sort, desc) = (self.sort, self.desc);
@@ -2997,6 +3290,12 @@ impl App {
             _ => true,
         })
         .collect();
+        // Nền hover / chọn: một khối bo góc cho cả hàng (lùi INSET_ROW, như Windows 11), không
+        // phải ô vuông theo từng cột của TableBuilder. Giữ chỗ trước bảng để vẽ dưới chữ.
+        let bg_idx = ui.painter().add(egui::Shape::Noop);
+        let bg_painter = ui.painter().clone();
+        let mut row_bgs: Vec<(Rect, bool)> = vec![];
+        let mut body_clip = Rect::NOTHING;
         let mut table = TableBuilder::new(ui)
             .id_salt(("details", show_date, show_type))
             .striped(false)
@@ -3041,6 +3340,11 @@ impl App {
             .header(22.0, |mut h| {
                 for &k in &keys {
                     h.col(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        if k == SortKey::Name {
+                            // chữ "Tên" thẳng hàng với icon của các hàng
+                            ui.add_space(w11ui::tokens::SPACE_8);
+                        }
                         let c = w11ui::tokens::colors(ui.visuals());
                         let font = FontId::proportional(w11ui::tokens::TEXT_SMALL);
                         let g = ui
@@ -3099,8 +3403,12 @@ impl App {
                     let pos = row.index();
                     let e = &t.entries[vis[pos]];
                     let selected = t.selected.contains(&e.path);
-                    row.set_selected(selected);
+                    // TableBuilder không tô nền: nền bo góc vẽ riêng ở dưới (row_bgs)
+                    row.set_hovered(false);
                     row.col(|ui| {
+                        body_clip = body_clip.union(ui.clip_rect());
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        ui.add_space(w11ui::tokens::INSET_ROW + w11ui::tokens::SPACE_8);
                         if tree {
                             ui.add_space(e.depth as f32 * w11ui::tokens::INDENT_TREE);
                             let (r, resp) = ui.allocate_exact_size(
@@ -3166,6 +3474,8 @@ impl App {
                     });
                     if show_date {
                         row.col(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(w11ui::tokens::SPACE_4);
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(fsutil::fmt_time(e.modified))
@@ -3178,6 +3488,8 @@ impl App {
                     }
                     if show_type {
                         row.col(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.add_space(w11ui::tokens::SPACE_4);
                             ui.add(
                                 egui::Label::new(
                                     RichText::new(fsutil::type_label(e))
@@ -3191,6 +3503,8 @@ impl App {
                     row.col(|ui| {
                         if !e.is_dir {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                ui.add_space(w11ui::tokens::INSET_ROW + w11ui::tokens::SPACE_8);
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(fsutil::human_size(e.size)).color(
@@ -3204,11 +3518,14 @@ impl App {
                     });
                     let resp = row.response();
                     rects.push((resp.rect, pos));
+                    if selected || resp.hovered() {
+                        row_bgs.push((resp.rect, selected));
+                    }
                     if e.is_dir {
                         targets.push((resp.rect, e.path.clone()));
                         if hover.is_some_and(|h| resp.rect.contains(h)) {
                             resp.ctx.debug_painter().rect_stroke(
-                                resp.rect.shrink(1.0),
+                                w11ui::tokens::row_fill_rect(resp.rect),
                                 w11ui::tokens::RADIUS_MD,
                                 Stroke::new(
                                     2.0,
@@ -3225,10 +3542,28 @@ impl App {
                         } else {
                             vec![e.path.clone()]
                         };
-                        item_menu(ui, out, paths.len() <= 1, e.is_dir, db, &paths, ow)
+                        item_menu(ui, out, paths.len() <= 1, e.is_dir, db, sm, &paths, ow)
                     });
                 });
             });
+        // content selection: accent_tint; hover: subtle_hover; radius 6, inset 4 × 1
+        let c = w11ui::tokens::colors(ui.visuals());
+        let shapes = row_bgs
+            .into_iter()
+            .map(|(r, sel)| {
+                let fill = if sel { c.accent_tint } else { c.subtle_hover };
+                egui::Shape::rect_filled(
+                    w11ui::tokens::row_fill_rect(r),
+                    w11ui::tokens::RADIUS_MD,
+                    fill,
+                )
+            })
+            .collect();
+        // chỉ trong vùng thân bảng (cuộn xuống dưới tiêu đề cột thì không đè lên tiêu đề)
+        let clip = Rect::from_x_y_ranges(bg_painter.clip_rect().x_range(), body_clip.y_range());
+        bg_painter
+            .with_clip_rect(clip)
+            .set(bg_idx, egui::Shape::Vec(shapes));
         self.tabs[self.active].scroll_to = None;
     }
 
@@ -3241,7 +3576,7 @@ impl App {
     ) {
         let t = &self.tabs[self.active];
         let rename = &mut self.rename;
-        let (db, ow) = (&self.apps, &mut self.open_with);
+        let (db, sm, ow) = (&self.apps, &self.services, &mut self.open_with);
         let (targets, hover) = (&mut self.drop_targets, self.dnd_hover);
         let rects = &mut self.item_rects;
         let tile = vec2(108.0, 118.0);
@@ -3359,7 +3694,7 @@ impl App {
                                 } else {
                                     vec![e.path.clone()]
                                 };
-                                item_menu(ui, out, paths.len() <= 1, e.is_dir, db, &paths, ow)
+                                item_menu(ui, out, paths.len() <= 1, e.is_dir, db, sm, &paths, ow)
                             });
                         }
                     });
@@ -4216,6 +4551,11 @@ impl App {
     fn open_with_ui(&mut self, ctx: &egui::Context) {
         match self.open_with.take() {
             Some(OwReq::Launch(id, paths)) => self.launch(&id, &paths),
+            Some(OwReq::Service(a, paths)) => {
+                if let Err(e) = crate::servicemenu::run(&a, &paths) {
+                    self.errors.push(tr!("err.launch", app = a.name, e = e));
+                }
+            }
             Some(OwReq::Choose(paths)) => {
                 let mime = paths.first().map(|p| xdg::mime_of(p)).unwrap_or_default();
                 let selected = self.apps.default_for(&mime).map(|a| a.id.clone());

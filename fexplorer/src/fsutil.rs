@@ -910,3 +910,110 @@ fn gio_mount(addr: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
         .map(|p| PathBuf::from(p.trim()))
         .ok_or_else(|| format!("gio info {addr}"))
 }
+
+// ---------------------------------------------------------------------------------------------
+// Giải nén zip
+
+/// Tệp zip (theo đuôi; đọc nội dung mới biết chắc).
+pub fn is_zip(p: &Path) -> bool {
+    p.is_file() && ext_of(p) == "zip"
+}
+
+/// Giải nén `zip` vào thư mục `dest` (đã có). Mục cấp đầu trùng tên với thứ đã có trong `dest`
+/// được đổi tên như khi dán ("a - Copy"), không ghi đè. Đường dẫn thoát ra ngoài `dest`
+/// (`../`, đường dẫn tuyệt đối) bị bỏ qua. Trả về các mục cấp đầu đã tạo và lỗi từng mục.
+pub fn extract_zip(zip: &Path, dest: &Path) -> io::Result<(Vec<PathBuf>, Vec<String>)> {
+    use std::os::unix::fs::symlink;
+    let to_io = |e: zip::result::ZipError| io::Error::other(e.to_string());
+    let mut ar = zip::ZipArchive::new(fs::File::open(zip)?).map_err(to_io)?;
+    let mut top: HashMap<std::ffi::OsString, PathBuf> = HashMap::new();
+    let (mut created, mut errors) = (vec![], vec![]);
+    for i in 0..ar.len() {
+        let mut f = match ar.by_index(i) {
+            Ok(f) => f,
+            Err(e) => {
+                errors.push(e.to_string());
+                continue;
+            }
+        };
+        let Some(rel) = f.enclosed_name() else {
+            errors.push(tr!("err.unsafe_path", name = f.name().unwrap_or_default()));
+            continue;
+        };
+        let mut comps = rel.components();
+        let Some(first) = comps.next().map(|c| c.as_os_str().to_os_string()) else {
+            continue;
+        };
+        let base = top
+            .entry(first.clone())
+            .or_insert_with(|| {
+                let t = unique_dest(dest, &first.to_string_lossy());
+                created.push(t.clone());
+                t
+            })
+            .clone();
+        let rest = comps.as_path();
+        let out = if rest.as_os_str().is_empty() {
+            base
+        } else {
+            base.join(rest)
+        };
+        let r: io::Result<()> = (|| {
+            if f.is_dir() {
+                return fs::create_dir_all(&out);
+            }
+            if let Some(p) = out.parent() {
+                fs::create_dir_all(p)?;
+            }
+            if f.is_symlink() {
+                let mut target = String::new();
+                io::Read::read_to_string(&mut f, &mut target)?;
+                return symlink(target, &out);
+            }
+            let mut w = fs::File::create(&out)?;
+            io::copy(&mut f, &mut w)?;
+            if let Some(m) = f.unix_mode() {
+                // chỉ giữ quyền rwx (không setuid/setgid)
+                fs::set_permissions(&out, fs::Permissions::from_mode(m & 0o777))?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = r {
+            errors.push(format!("{}: {e}", rel.display()));
+        }
+    }
+    Ok((created, errors))
+}
+
+#[cfg(test)]
+mod zip_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn extracts_and_renames_clashes() {
+        let dir = std::env::temp_dir().join(format!("fexplorer-zip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let zp = dir.join("a.zip");
+        let mut w = zip::ZipWriter::new(fs::File::create(&zp).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        w.add_directory("docs/", o).unwrap();
+        w.start_file("docs/x.txt", o).unwrap();
+        w.write_all(b"hi").unwrap();
+        w.start_file("top.txt", o).unwrap();
+        w.write_all(b"t").unwrap();
+        w.start_file("../evil.txt", o).unwrap();
+        w.write_all(b"e").unwrap();
+        w.finish().unwrap();
+        let (c, e) = extract_zip(&zp, &dir).unwrap();
+        assert_eq!(c, [dir.join("docs"), dir.join("top.txt")]);
+        assert_eq!(fs::read(dir.join("docs/x.txt")).unwrap(), b"hi");
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(!dir.parent().unwrap().join("evil.txt").exists());
+        // lần hai: không ghi đè, đổi tên mục cấp đầu
+        let (c2, _) = extract_zip(&zp, &dir).unwrap();
+        assert!(c2.iter().all(|p| !c.contains(p)));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -61,6 +61,10 @@ pub enum Action {
     SelectNone,
     InvertSelection,
     CopyPath,
+    /// Giải nén từng tệp zip đã chọn vào thư mục mới cùng tên
+    ExtractAll,
+    /// Giải nén tệp zip đã chọn ngay vào thư mục đang xem
+    ExtractHere,
     /// Ghim thư mục đang chọn (không chọn gì: thư mục hiện tại) vào menu trái
     Pin,
     Unpin,

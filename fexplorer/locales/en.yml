@@ -11,6 +11,8 @@ menu:
   help: _Help
   language: Language
 act:
+  extract_all: Extract all
+  extract_here: Extract here
   unmount: Unmount
   eject: Eject
   restore: Restore
@@ -93,6 +95,7 @@ place:
   drive_info: "%{free} free of %{total}"
   search_in: "Search %{name}"
 status:
+  extracted: "Extracted %{n} archives"
   mounting: "Mounting %{name}…"
   unmounted: "%{name} can be safely removed"
   restored: "Restored %{n} items"
@@ -115,6 +118,7 @@ status:
   menu_x11: "Global menu: attached (X11)"
   menu_pending: "Global menu: not attached"
 err:
+  unsafe_path: "Skipped \"%{name}\": path leaves the destination folder"
   mount: "Couldn't mount: %{e}"
   unmount: "Couldn't unmount: %{e}"
   launch: "Couldn't start %{app}: %{e}"

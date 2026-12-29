@@ -14,6 +14,7 @@ mod menu;
 mod office;
 mod pins;
 mod preview;
+mod servicemenu;
 
 /// App id: Wayland app id, và thư mục chứa socket "một cửa sổ nhận".
 pub const APP_ID: &str = "fexplorer";
