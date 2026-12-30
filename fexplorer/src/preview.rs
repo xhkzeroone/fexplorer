@@ -267,7 +267,10 @@ impl Previewer {
             } => {
                 let frame = egui::Frame::group(ui.style()).fill(ui.visuals().extreme_bg_color);
                 frame.show(ui, |ui| {
-                    ui.set_width(size.x - 12.0);
+                    // lề trong của Frame::group + viền: không trừ đúng thì khung rộng hơn chỗ trống
+                    // (Frame::group: lề 6 mỗi bên)
+                    let m = 12.0 + 2.0 * ui.visuals().widgets.noninteractive.bg_stroke.width;
+                    ui.set_width((size.x - m).max(0.0));
                     egui::ScrollArea::both()
                         .id_salt(if compact { "pv_text_s" } else { "pv_text_l" })
                         .max_height(size.y)

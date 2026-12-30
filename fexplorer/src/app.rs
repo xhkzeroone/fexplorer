@@ -2229,7 +2229,8 @@ impl eframe::App for App {
                         .fill(ui.visuals().panel_fill)
                         .inner_margin(w11ui::tokens::margin_pane()),
                 )
-                .show(ui, |ui| self.previewer.pane_ui(ui, multi));
+                // chỉ người dùng đổi độ rộng: nội dung không đẩy pane rộng ra
+                .show(ui, |ui| w11ui::chrome::contain(ui, |ui| self.previewer.pane_ui(ui, multi)));
         }
 
         // content pane: inset 12
@@ -2938,6 +2939,8 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(w11ui::tokens::INSET_SIDEBAR, 0)),
             )
             .show(ui, |ui| {
+                // chỉ người dùng đổi độ rộng: nội dung không đẩy menu trái rộng ra
+                let ui = &mut w11ui::chrome::contained(ui);
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
