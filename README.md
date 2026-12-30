@@ -42,21 +42,12 @@ install -Dm644 fexplorer/assets/fexplorer.svg ~/.local/share/icons/hicolor/scala
 install -Dm644 fexplorer/assets/fexplorer-16.svg ~/.local/share/icons/hicolor/16x16/apps/fexplorer.svg
 ```
 
-Then a `~/.local/share/applications/fexplorer.desktop` such as:
+Then the desktop entry (its right-click actions open a new window, This PC, Home, Desktop,
+Documents, Downloads and Pictures):
 
-```ini
-[Desktop Entry]
-Type=Application
-Name=File Explorer
-GenericName=File Manager
-Comment=Windows 11–style file manager
-Exec=fexplorer %U
-Icon=fexplorer
-Terminal=false
-Categories=System;FileManager;Utility;
-MimeType=inode/directory;
-StartupWMClass=fexplorer
-X-KDE-Shortcuts=Meta+E
+```sh
+sed "s|^Exec=fexplorer|Exec=$HOME/.cargo/bin/fexplorer|" fexplorer/assets/fexplorer.desktop \
+  > ~/.local/share/applications/fexplorer.desktop
 ```
 
 `fexplorer DIR…` (also `file://` URLs, or a file: its folder, with the file selected) opens the

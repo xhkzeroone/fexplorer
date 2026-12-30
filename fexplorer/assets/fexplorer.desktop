@@ -1,0 +1,57 @@
+[Desktop Entry]
+Type=Application
+Name=File Explorer
+GenericName=File Manager
+GenericName[vi]=Trình quản lý tệp
+Comment=Windows 11–style file manager
+Comment[vi]=Trình quản lý tệp kiểu Windows 11
+Exec=fexplorer %U
+Icon=fexplorer
+Terminal=false
+StartupNotify=true
+Categories=System;FileManager;Utility;
+MimeType=inode/directory;
+StartupWMClass=fexplorer
+X-KDE-Shortcuts=Meta+E
+Actions=new-window;this-pc;home;desktop;documents;downloads;pictures;
+
+[Desktop Action new-window]
+Name=New window
+Name[vi]=Cửa sổ mới
+Exec=fexplorer --new-window
+
+[Desktop Action this-pc]
+Name=This PC
+Name[vi]=Máy tính này
+Icon=computer
+Exec=fexplorer ::this-pc
+
+[Desktop Action home]
+Name=Home
+Name[vi]=Thư mục nhà
+Icon=user-home
+Exec=fexplorer "~"
+
+[Desktop Action desktop]
+Name=Desktop
+Name[vi]=Màn hình nền
+Icon=user-desktop
+Exec=fexplorer "~/Desktop"
+
+[Desktop Action documents]
+Name=Documents
+Name[vi]=Tài liệu
+Icon=folder-documents
+Exec=fexplorer "~/Documents"
+
+[Desktop Action downloads]
+Name=Downloads
+Name[vi]=Tải xuống
+Icon=folder-download
+Exec=fexplorer "~/Downloads"
+
+[Desktop Action pictures]
+Name=Pictures
+Name[vi]=Ảnh
+Icon=folder-pictures
+Exec=fexplorer "~/Pictures"
