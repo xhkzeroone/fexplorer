@@ -249,11 +249,10 @@ impl Previewer {
                     .maintain_aspect_ratio(true)
                     .corner_radius(6)
                     .show_loading_spinner(false);
-                if matches!(
-                    img.load_for_size(ui.ctx(), size),
-                    Ok(egui::load::TexturePoll::Ready { .. })
-                ) {
-                    ui.add(img);
+                if let w11ui::icons::Fade::Ready { alpha, .. } =
+                    w11ui::icons::fade_in(ui, &img, size)
+                {
+                    ui.add(img.tint(w11ui::icons::fade_tint(alpha)));
                 } else {
                     // chưa nạp xong: icon loại file thay cho vòng xoay
                     let sz = if compact { 112.0 } else { 180.0 };
@@ -368,13 +367,18 @@ impl Previewer {
                             ui.ctx()
                                 .request_repaint_after(std::time::Duration::from_millis(200));
                         }
+                        // trang chưa nạp xong: chừa chỗ trống (không vòng xoay), rồi hiện dần
                         let page_img = |ui: &mut Ui, p: &Path, max: egui::Vec2| {
-                            ui.add(
-                                egui::Image::new(format!("file://{}", p.display()))
-                                    .max_size(max)
-                                    .maintain_aspect_ratio(true)
-                                    .corner_radius(2),
-                            );
+                            let img = egui::Image::new(format!("file://{}", p.display()))
+                                .max_size(max)
+                                .maintain_aspect_ratio(true)
+                                .corner_radius(2)
+                                .show_loading_spinner(false);
+                            let alpha = match w11ui::icons::fade_in(ui, &img, max) {
+                                w11ui::icons::Fade::Ready { alpha, .. } => alpha,
+                                _ => 0.0,
+                            };
+                            ui.add(img.tint(w11ui::icons::fade_tint(alpha)));
                         };
                         let n_total = total.unwrap_or(pages.len() as u32);
                         if compact {

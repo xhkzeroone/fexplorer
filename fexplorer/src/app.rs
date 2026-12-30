@@ -1576,11 +1576,7 @@ fn app_row(ui: &mut Ui, icon: Option<&str>, label: &str, selected: bool) -> egui
             ),
             vec2(tk::ICON_MD, tk::ICON_MD),
         );
-        let img = match icon.and_then(xdg::icon_uri_ready) {
-            Some(uri) => egui::Image::new(uri),
-            None => egui::Image::new(egui::include_image!("../assets/app.svg")),
-        };
-        img.paint_at(ui, ir);
+        app_icon(ui, ir, icon);
         let font = FontId::proportional(tk::TEXT_BODY);
         let x = ir.max.x + tk::SPACE_8;
         let g = ui.painter().layout(
@@ -1617,13 +1613,7 @@ fn open_with_menu(ui: &mut Ui, db: &AppDb, paths: &[PathBuf], req: &mut Option<O
                 app.name.clone()
             };
             let icon = app.icon.clone();
-            let paint = move |ui: &Ui, r: Rect, _c: Color32| {
-                let img = match icon.as_deref().and_then(xdg::icon_uri_ready) {
-                    Some(uri) => egui::Image::new(uri),
-                    None => egui::Image::new(egui::include_image!("../assets/app.svg")),
-                };
-                img.paint_at(ui, r);
-            };
+            let paint = move |ui: &Ui, r: Rect, _c: Color32| app_icon(ui, r, icon.as_deref());
             if ctxmenu::row(ui, Some(&paint), &label, "", true, false, false).clicked() {
                 *req = Some(OwReq::Launch(app.id.clone(), paths.to_vec()));
                 ui.close();
@@ -1639,6 +1629,14 @@ fn open_with_menu(ui: &mut Ui, db: &AppDb, paths: &[PathBuf], req: &mut Option<O
     });
 }
 
+/// Icon ứng dụng (tên icon theme hoặc đường dẫn) hiện dần như mọi ảnh (`icons::paint_uri`);
+/// không có thì icon ứng dụng chung.
+fn app_icon(ui: &Ui, r: Rect, icon: Option<&str>) {
+    if !icon.and_then(xdg::icon_uri_ready).is_some_and(|uri| icons::paint_uri(ui, r, uri)) {
+        egui::Image::new(egui::include_image!("../assets/app.svg")).paint_at(ui, r);
+    }
+}
+
 /// Mục do ứng dụng khác thêm vào menu chuột phải (service menu KDE), sau vạch ngăn.
 fn service_items(ui: &mut Ui, sm: &ServiceMenus, paths: &[PathBuf], req: &mut Option<OwReq>) {
     let groups = sm.for_paths(paths);
@@ -1651,10 +1649,8 @@ fn service_items(ui: &mut Ui, sm: &ServiceMenus, paths: &[PathBuf], req: &mut Op
         let paint =
             move |ui: &Ui, r: Rect, c: Color32| match icon.as_deref().and_then(xdg::icon_uri_ready)
             {
-                Some(uri) => {
-                    egui::Image::new(uri).paint_at(ui, r);
-                }
-                None => icons::paint_color(ui.painter(), r, Icon::Apps, c, ui.visuals().dark_mode),
+                Some(uri) if icons::paint_uri(ui, r, uri.as_str()) => {}
+                _ => icons::paint_color(ui.painter(), r, Icon::Apps, c, ui.visuals().dark_mode),
             };
         if ctxmenu::row(ui, Some(&paint), &a.name, "", true, false, false).clicked() {
             *req = Some(OwReq::Service(a.clone(), paths.to_vec()));
@@ -3637,15 +3633,16 @@ impl App {
                                     || e.kind == Kind::Video;
                                 // thumbnail đúng tỉ lệ ảnh (w11ui); chưa có thì hiện icon loại file
                                 // (như Dolphin) chứ không hiện vòng xoay
-                                let shown = thumb
-                                    && icons::thumbnail(
+                                if thumb {
+                                    icons::thumbnail(
                                         ui,
                                         icon_rect,
                                         &format!("file://{}", e.path.display()),
                                         e.kind == Kind::Video,
                                         3,
+                                        |ui| entry_icon(ui, icon_rect, e),
                                     );
-                                if !shown {
+                                } else {
                                     entry_icon(ui, icon_rect, e);
                                 }
                                 let name_rect = Rect::from_min_max(
