@@ -14,6 +14,8 @@ Windows 11 style File Explorer for Linux (KDE Plasma first, Wayland), built on
 - Pinned folders (Quick access) shared by every window, This PC, breadcrumb address bar, search.
 - Details and icon views, theme icons, sorting, hidden files, Windows 11 context menus,
   "Open with", Plasma global menu.
+- A menu bar like macOS with [wappmenu](https://github.com/xhkzeroone/wappmenu): File Explorer's
+  menus on the desktop when no window is active, as Finder's.
 - Drag and drop of files with other apps over Wayland.
 - Preview pane and Quick Look (Space): images, text and source code with syntax colours, PDF,
   Word/Excel/PowerPoint and OpenDocument, CSV, Markdown, and the listing of archives, all
@@ -78,10 +80,19 @@ Remove the file to give it back to Dolphin.
 
 ### Menu when no window is active
 
-`fexplorer --desktop-menu` is a small process without a window that gives the Plasma global menu
-something to show when no window is active, like Finder on macOS: new window, new folder or text
-document on the desktop, terminal, and the places of the Go menu. It needs the widget in
-[wappmenu](https://github.com/xhkzeroone/wappmenu) in place of Plasma's own. Start it at login:
+On macOS the menu bar shows Finder's menus when the desktop is clicked. fexplorer does the same
+on Plasma with two pieces:
+
+- `fexplorer --desktop-menu`, a small process without a window, serves the menus at
+  `io.github.xhkzeroone.fexplorer.DesktopMenu` on the session bus: File (new window, new folder
+  or text document on the desktop, terminal), View (language, the page a new window opens),
+  Go (the places, This PC, Trash) and Help (About).
+- [wappmenu](https://github.com/xhkzeroone/wappmenu), a Global Menu widget that shows those menus
+  when no window is active, in place of Plasma's own Global Menu (which cannot). It also puts a
+  bold application menu named after the active app before its menus, as on macOS. See its README
+  for the build packages and the settings.
+
+Start the menu process at login:
 
 ```sh
 install -Dm644 fexplorer/assets/fexplorer-desktop-menu.service \
@@ -89,6 +100,20 @@ install -Dm644 fexplorer/assets/fexplorer-desktop-menu.service \
 systemctl --user daemon-reload
 systemctl --user enable --now fexplorer-desktop-menu
 ```
+
+Install the widget:
+
+```sh
+git clone https://github.com/xhkzeroone/wappmenu.git
+cd wappmenu
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build
+sudo cmake --install build
+systemctl --user restart plasma-plasmashell
+```
+
+Then replace Plasma's Global Menu on the panel with **Global Menu (fexplorer)**. Restarting the
+service leaves the windows it opened running (`KillMode=process`).
 
 ## Keyboard shortcuts
 
