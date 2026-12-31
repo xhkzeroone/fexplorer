@@ -53,7 +53,7 @@ sed "s|^Exec=fexplorer|Exec=$HOME/.cargo/bin/fexplorer|" fexplorer/assets/fexplo
 ```
 
 `fexplorer DIR…` (also `file://` URLs, or a file: its folder, with the file selected) opens the
-folders as tabs in the window used last when one is open; files of one folder share a tab.
+folders as tabs in the window used last when one is open; files of one folder share a tab. That window is brought to the front; when it cannot be (on Wayland, started without an activation token, e.g. from a terminal), a new window opens instead.
 `--new-window` always opens a window. Without arguments (Meta+E) it opens a new window, as on
 Windows.
 
@@ -62,7 +62,8 @@ Windows.
 Firefox, Chromium and KDE apps open the file manager through D-Bus
 (`org.freedesktop.FileManager1`: `ShowFolders`, `ShowItems`, `ShowItemProperties`).
 `fexplorer --file-manager1` serves it: a small process without a window that D-Bus starts when
-an app asks, opens each request as a tab in the window used last (or a new window), and quits
+an app asks, opens each request as a tab in the window used last (raised with the request's `startup_id`;
+without one, or with no window open, in a new window), and quits
 after two idle minutes. A file of your own takes it over from Dolphin's:
 
 ```sh

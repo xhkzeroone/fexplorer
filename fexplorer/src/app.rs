@@ -797,7 +797,7 @@ impl App {
                     self.nav_to = Some(Loc::Dir(dirs[0].clone()));
                 } else {
                     for p in sel.iter().filter(|p| !p.is_dir()) {
-                        if let Err(e) = open::that_detached(p) {
+                        if let Err(e) = w11ui::xdg::open_detached(p) {
                             self.errors.push(tr!("err.open", path = p.display(), e = e));
                         }
                     }
@@ -2075,7 +2075,9 @@ impl eframe::App for App {
         let mut asked = vec![];
         if let Some(inst) = &mut self.instance {
             inst.set_focused(ctx.input(|i| i.focused));
-            asked = inst.poll();
+            // open one of these again: it comes to this window
+            inst.set_open(self.tabs.iter().filter_map(|t| t.loc.dir()));
+            asked = inst.poll_raise(&ctx, frame);
         }
         if !asked.is_empty() {
             for args in asked {
@@ -2087,7 +2089,6 @@ impl eframe::App for App {
                     self.active = i;
                 }
             }
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
                 egui::UserAttentionType::Informational,
             ));
@@ -2435,7 +2436,7 @@ impl App {
                                 } else if p.is_dir() {
                                     nav = Some(Loc::Dir(p));
                                 } else if p.exists() {
-                                    let _ = open::that_detached(&p);
+                                    let _ = w11ui::xdg::open_detached(&p);
                                 } else {
                                     self.errors.push(tr!("err.not_found", path = p.display()));
                                 }
@@ -4306,7 +4307,7 @@ impl App {
                         self.nav_to = Some(Loc::Dir(p));
                         self.quicklook = false;
                     } else {
-                        let _ = open::that_detached(&p);
+                        let _ = w11ui::xdg::open_detached(&p);
                     }
                 }
             }

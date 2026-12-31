@@ -43,7 +43,7 @@ impl Fm1 {
             .filter_map(|u| to_path(u))
             .map(|p| p.to_string_lossy().into_owned())
             .collect();
-        if args.is_empty() || w11ui::instance::forward(crate::APP_ID, &args) {
+        if args.is_empty() || w11ui::instance::forward_with_token(crate::APP_ID, &args, Some(startup_id)) {
             return;
         }
         let Ok(exe) = std::env::current_exe() else {
@@ -58,6 +58,9 @@ impl Fm1 {
             // để KWin đưa cửa sổ mới lên trước (xdg-activation)
             cmd.env("XDG_ACTIVATION_TOKEN", startup_id)
                 .env("DESKTOP_STARTUP_ID", startup_id);
+        } else {
+            // token của chính dịch vụ (lúc nó được mở) đã cũ
+            cmd.env_remove("XDG_ACTIVATION_TOKEN").env_remove("DESKTOP_STARTUP_ID");
         }
         match cmd.spawn() {
             // chờ nó thoát, không thì thành tiến trình zombie tới khi dịch vụ thoát
