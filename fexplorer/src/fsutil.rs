@@ -476,6 +476,8 @@ pub struct Drive {
     /// Điện thoại cắm cáp: không phải thiết bị khối; `device` là `usb:<cổng>`. Android gắn bằng
     /// FUSE MTP vào `mount` (gỡ được), iPhone mở qua kio-fuse (không bao giờ "mounted").
     pub phone: Option<Phone>,
+    /// Ổ mạng (smb, sftp, nfs…): `device` là `net:<địa chỉ>`
+    pub net: Option<crate::net::Net>,
 }
 
 /// Điện thoại cắm cáp USB.
@@ -573,6 +575,7 @@ fn phones_in(sys: &Path) -> Vec<Drive> {
             removable: false,
             disk: String::new(),
             phone: Some(kind),
+            net: None,
         });
     }
     out
@@ -717,6 +720,7 @@ impl Drive {
     /// Ổ của hệ thống (/, /home…): không cho tháo
     pub fn is_system(&self) -> bool {
         self.phone.is_none()
+            && self.net.is_none()
             && self.mounted
             && !(self.mount.starts_with("/run/media")
                 || self.mount.starts_with("/media")
@@ -739,6 +743,8 @@ pub fn drives_signature() -> String {
     for d in phones() {
         s.push_str(&d.device);
     }
+    // ổ mạng gắn qua gvfs, danh sách chỗ đã lưu
+    s.push_str(&crate::net::signature());
     s
 }
 
@@ -895,11 +901,13 @@ pub fn drives() -> Vec<Drive> {
             mounted,
             removable,
             phone: None,
+            net: None,
         });
     }
     // Ổ hệ thống trước, rồi ổ trong máy, rồi USB, rồi điện thoại
     out.sort_by_key(|d| (!d.is_system(), d.removable, d.label.to_lowercase()));
     out.extend(phones());
+    out.extend(crate::net::drives());
     out
 }
 

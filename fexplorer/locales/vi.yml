@@ -14,6 +14,8 @@ act:
   extract_all: Giải nén tất cả
   extract_here: Giải nén tại đây
   unmount: Tháo ổ
+  disconnect: Ngắt kết nối
+  forget: Xóa khỏi danh sách
   eject: Đẩy ra
   restore: Khôi phục
   empty_trash: Dọn sạch thùng rác
@@ -92,12 +94,14 @@ place:
   volume: "Ổ %{size}"
   folders: Thư mục
   devices: Thiết bị và ổ đĩa
+  network: Vị trí mạng
   drive_info: "Trống %{free} / %{total}"
   search_in: "Tìm trong %{name}"
 status:
   extracted: "Đã giải nén %{n} tệp"
   mounting: "Đang mount %{name}…"
   unmounted: "Có thể rút %{name} ra an toàn"
+  disconnected: "Đã ngắt kết nối %{name}"
   restored: "Đã khôi phục %{n} mục"
   items: "%{n} mục"
   selected: "Đã chọn %{n} mục"
@@ -252,3 +256,4 @@ net:
   wrong_login: Sai tên đăng nhập hoặc mật khẩu
   no_backend: "Cần cài kio-fuse (KDE) hoặc gvfs (GNOME) để kết nối ổ mạng"
   kde_login: KDE sẽ hỏi mật khẩu nếu máy chủ cần.
+  not_connected: Chưa kết nối

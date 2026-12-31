@@ -271,6 +271,8 @@ enum JobMsg {
     Unmounted {
         mount: PathBuf,
         label: String,
+        /// ổ mạng: "đã ngắt kết nối" thay cho "rút ra an toàn"
+        net: bool,
         err: Option<String>,
     },
     Stats {
@@ -2140,7 +2142,12 @@ impl eframe::App for App {
                         Err(e) => self.errors.push(tr!("err.mount", e = e)),
                     }
                 }
-                JobMsg::Unmounted { mount, label, err } => {
+                JobMsg::Unmounted {
+                    mount,
+                    label,
+                    net,
+                    err,
+                } => {
                     self.busy = self.busy.saturating_sub(1);
                     self.drives = fsutil::drives();
                     self.drives_sig = fsutil::drives_signature();
@@ -2155,7 +2162,12 @@ impl eframe::App for App {
                                     t.selected.clear();
                                 }
                             }
-                            self.set_status(&ctx, tr!("status.unmounted", name = label));
+                            let msg = if net {
+                                tr!("status.disconnected", name = label)
+                            } else {
+                                tr!("status.unmounted", name = label)
+                            };
+                            self.set_status(&ctx, msg);
                         }
                     }
                 }
@@ -3129,13 +3141,7 @@ impl App {
                                 false,
                                 |ui, r| drive_icon(ui, r, d),
                             );
-                            let resp = resp.on_hover_text(if d.phone.is_some() {
-                                format!("{} · USB", d.fstype)
-                            } else if d.mounted {
-                                d.mount.display().to_string()
-                            } else {
-                                format!("{} · {}", d.device, tr!("place.not_mounted"))
-                            });
+                            let resp = resp.on_hover_text(drive_tip(d));
                             if resp.clicked() {
                                 drive_req.set(Some(DriveReq::Open {
                                     dev: d.device.clone(),
@@ -3803,9 +3809,9 @@ impl App {
                         .size(w11ui::tokens::TEXT_BODY),
                 );
                 ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.y);
+                let req = std::cell::Cell::new(None);
                 ui.horizontal_wrapped(|ui| {
-                    let req = std::cell::Cell::new(None);
-                    for d in &self.drives {
+                    for d in self.drives.iter().filter(|d| d.net.is_none()) {
                         let (rect, resp) =
                             ui.allocate_exact_size(vec2(320.0, 84.0), Sense::click());
                         let key = format!("dev:{}", d.device);
@@ -3898,10 +3904,65 @@ impl App {
                             go = Some(Loc::Dir(d.mount.clone()));
                         }
                     }
-                    if let Some(r) = req.into_inner() {
-                        self.drive_req = Some(r);
-                    }
                 });
+                // Vị trí mạng: chỗ đang kết nối, và chỗ đã lưu (mờ, bấm đúp để kết nối lại)
+                if self.drives.iter().any(|d| d.net.is_some()) {
+                    ui.add_space(w11ui::tokens::SPACE_24);
+                    ui.label(
+                        RichText::new(tr!("place.network"))
+                            .strong()
+                            .size(w11ui::tokens::TEXT_BODY),
+                    );
+                    ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.y);
+                    ui.horizontal_wrapped(|ui| {
+                        for d in &self.drives {
+                            let Some(n) = &d.net else { continue };
+                            let (rect, resp) =
+                                ui.allocate_exact_size(vec2(320.0, 84.0), Sense::click());
+                            let key = format!("dev:{}", d.device);
+                            tile_bg(ui, rect, sel.as_ref() == Some(&key), resp.hovered());
+                            if resp.clicked() || resp.secondary_clicked() {
+                                sel = Some(key);
+                            }
+                            let ir = Rect::from_center_size(
+                                pos2(rect.min.x + 40.0, rect.center().y),
+                                vec2(60.0, 60.0),
+                            );
+                            drive_icon(ui, ir, d);
+                            let x = rect.min.x + 80.0;
+                            ui.painter().text(
+                                pos2(x, rect.center().y - 9.0),
+                                Align2::LEFT_CENTER,
+                                &d.label,
+                                egui::TextStyle::Body.resolve(ui.style()),
+                                ui.visuals().text_color(),
+                            );
+                            let line = if d.mounted {
+                                n.url.clone()
+                            } else {
+                                tr!("net.not_connected").to_string()
+                            };
+                            ui.painter().text(
+                                pos2(x, rect.center().y + 10.0),
+                                Align2::LEFT_CENTER,
+                                line,
+                                egui::TextStyle::Small.resolve(ui.style()),
+                                ui.visuals().weak_text_color(),
+                            );
+                            let resp = resp.on_hover_text(drive_tip(d));
+                            resp.context_menu(|ui| drive_menu(ui, d, &req));
+                            if resp.double_clicked() {
+                                req.set(Some(DriveReq::Open {
+                                    dev: d.device.clone(),
+                                    new_tab: false,
+                                }));
+                            }
+                        }
+                    });
+                }
+                if let Some(r) = req.into_inner() {
+                    self.drive_req = Some(r);
+                }
             });
         if go.is_some() {
             sel = None;
@@ -4038,7 +4099,7 @@ impl App {
             self.net = None;
             self.set_status(ctx, tr!("net.connecting", addr = addr));
             self.spawn_job(ctx, move || JobMsg::Mounted {
-                result: fsutil::net_mount(&addr, &user, &pass),
+                result: net_connect(&addr, &user, &pass),
                 new_tab: false,
             });
         }
@@ -4097,6 +4158,31 @@ impl App {
                 let Some(d) = self.drives.iter().find(|d| d.device == dev).cloned() else {
                     return;
                 };
+                if let Some(n) = &d.net {
+                    use crate::net::NetKind;
+                    match n.kind {
+                        NetKind::Kernel | NetKind::Gvfs if d.mounted => {}
+                        // kio-fuse: hỏi lại (nhanh nếu còn gắn), chỗ đã gắn có thể đã hết hạn
+                        NetKind::Kio => {
+                            self.set_status(ctx, tr!("net.connecting", addr = n.url));
+                            let (url, user) = (n.url.clone(), n.user.clone());
+                            self.spawn_job(ctx, move || JobMsg::Mounted {
+                                result: net_connect(&url, &user, ""),
+                                new_tab,
+                            });
+                            return;
+                        }
+                        // gvfs cần mật khẩu: mở hộp thoại kết nối, điền sẵn địa chỉ
+                        _ => {
+                            self.net = Some(NetDlg {
+                                addr: n.url.clone(),
+                                user: n.user.clone(),
+                                pass: String::new(),
+                            });
+                            return;
+                        }
+                    }
+                }
                 if d.mounted {
                     if new_tab {
                         let mut t = Tab::new(Loc::Dir(d.mount.clone()));
@@ -4145,7 +4231,9 @@ impl App {
                 }
                 self.spawn_job(ctx, move || {
                     let mut err = None;
-                    if d.phone.is_some() {
+                    if d.net.is_some() {
+                        err = crate::net::disconnect(&d).err();
+                    } else if d.phone.is_some() {
                         err = fsutil::unmount_phone(&d.mount).err();
                     } else if d.mounted {
                         err = udisks(&["unmount", "-b", &d.device]).err();
@@ -4156,9 +4244,15 @@ impl App {
                     JobMsg::Unmounted {
                         mount: d.mount,
                         label: d.label,
+                        net: d.net.is_some(),
                         err,
                     }
                 });
+            }
+            DriveReq::Forget { url } => {
+                crate::net::forget(&url);
+                self.drives = fsutil::drives();
+                self.drives_sig = fsutil::drives_signature();
             }
         }
     }
@@ -4818,6 +4912,15 @@ struct NetDlg {
     pass: String,
 }
 
+/// Kết nối ổ mạng (ở luồng nền) và nhớ nó vào danh sách chỗ mạng nếu được.
+fn net_connect(addr: &str, user: &str, pass: &str) -> Result<PathBuf, String> {
+    let r = fsutil::net_mount(addr, user, pass);
+    if let Ok(p) = &r {
+        crate::net::remember(addr, user, p);
+    }
+    r
+}
+
 /// Thông báo sai tên đăng nhập / mật khẩu khi kết nối ổ mạng.
 pub fn wrong_login() -> String {
     tr!("net.wrong_login").to_string()
@@ -4955,13 +5058,17 @@ fn place_menu(ui: &mut Ui, loc: &Loc, req: &std::cell::Cell<Option<PlaceReq>>) {
 enum DriveReq {
     /// Mở ổ (chưa mount thì mount trước)
     Open { dev: String, new_tab: bool },
-    /// Tháo; `eject` = tháo rồi tắt nguồn ổ (USB)
+    /// Tháo; `eject` = tháo rồi tắt nguồn ổ (USB). Ổ mạng: ngắt kết nối
     Unmount { dev: String, eject: bool },
+    /// Bỏ một chỗ mạng khỏi danh sách đã lưu
+    Forget { url: String },
 }
 
 fn drive_kind(d: &Drive) -> icons::DriveKind {
     if let Some(p) = d.phone {
         phone_icon(p)
+    } else if d.net.is_some() {
+        icons::DriveKind::Network
     } else if d.removable {
         icons::DriveKind::Usb
     } else if d.mounted && d.mount == Path::new("/") {
@@ -4979,7 +5086,29 @@ fn phone_icon(p: fsutil::Phone) -> icons::DriveKind {
 }
 
 fn drive_icon(ui: &Ui, r: Rect, d: &Drive) {
-    icons::paint_drive(ui.painter(), r, drive_kind(d));
+    let mut p = ui.painter().clone();
+    if d.net.is_some() && !d.mounted {
+        // chỗ mạng chưa kết nối: mờ, như Windows
+        p.multiply_opacity(0.5);
+    }
+    icons::paint_drive(&p, r, drive_kind(d));
+}
+
+/// Dòng tooltip của ổ ở menu trái
+fn drive_tip(d: &Drive) -> String {
+    if let Some(n) = &d.net {
+        if d.mounted {
+            n.url.clone()
+        } else {
+            format!("{} · {}", n.url, tr!("net.not_connected"))
+        }
+    } else if d.phone.is_some() {
+        format!("{} · USB", d.fstype)
+    } else if d.mounted {
+        d.mount.display().to_string()
+    } else {
+        format!("{} · {}", d.device, tr!("place.not_mounted"))
+    }
 }
 
 /// Menu chuột phải của ổ đĩa (menu trái và This PC)
@@ -4998,6 +5127,26 @@ fn drive_menu(ui: &mut Ui, d: &Drive, req: &std::cell::Cell<Option<DriveReq>>) {
             new_tab: true,
         }));
         ui.close();
+    }
+    if let Some(n) = &d.net {
+        let disconnect = d.mounted && n.kind != crate::net::NetKind::Kio;
+        if disconnect || n.saved {
+            ctxmenu::separator(ui);
+        }
+        if disconnect
+            && ctxmenu::item(ui, Some(Icon::Up), &tr!("act.disconnect"), "", true).clicked()
+        {
+            req.set(Some(DriveReq::Unmount {
+                dev: d.device.clone(),
+                eject: false,
+            }));
+            ui.close();
+        }
+        if n.saved && ctxmenu::item(ui, None, &tr!("act.forget"), "", true).clicked() {
+            req.set(Some(DriveReq::Forget { url: n.url.clone() }));
+            ui.close();
+        }
+        return;
     }
     if d.mounted && !d.is_system() {
         ctxmenu::separator(ui);

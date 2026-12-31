@@ -12,6 +12,7 @@ mod docrender;
 mod fm1;
 mod fsutil;
 mod menu;
+mod net;
 mod office;
 mod pins;
 mod preview;

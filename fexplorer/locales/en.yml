@@ -14,6 +14,8 @@ act:
   extract_all: Extract all
   extract_here: Extract here
   unmount: Unmount
+  disconnect: Disconnect
+  forget: Remove from list
   eject: Eject
   restore: Restore
   empty_trash: Empty Trash
@@ -92,12 +94,14 @@ place:
   volume: "%{size} Volume"
   folders: Folders
   devices: Devices and drives
+  network: Network locations
   drive_info: "%{free} free of %{total}"
   search_in: "Search %{name}"
 status:
   extracted: "Extracted %{n} archives"
   mounting: "Mounting %{name}…"
   unmounted: "%{name} can be safely removed"
+  disconnected: "Disconnected %{name}"
   restored: "Restored %{n} items"
   items: "%{n} items"
   selected: "%{n} items selected"
@@ -252,3 +256,4 @@ net:
   wrong_login: Wrong user name or password
   no_backend: "Install kio-fuse (KDE) or gvfs (GNOME) to connect to network drives"
   kde_login: KDE asks for the password when the server needs one.
+  not_connected: Not connected
