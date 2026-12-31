@@ -94,7 +94,7 @@ place:
   volume: "Ổ %{size}"
   folders: Thư mục
   devices: Thiết bị và ổ đĩa
-  network: Vị trí mạng
+  network: Mạng
   drive_info: "Trống %{free} / %{total}"
   search_in: "Tìm trong %{name}"
 status:
@@ -257,3 +257,5 @@ net:
   no_backend: "Cần cài kio-fuse (KDE) hoặc gvfs (GNOME) để kết nối ổ mạng"
   kde_login: KDE sẽ hỏi mật khẩu nếu máy chủ cần.
   not_connected: Chưa kết nối
+  empty: Chưa có chỗ mạng nào
+  empty_line: Kết nối một thư mục chia sẻ (smb, sftp…) để nó hiện ở đây.

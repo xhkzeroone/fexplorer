@@ -94,7 +94,7 @@ place:
   volume: "%{size} Volume"
   folders: Folders
   devices: Devices and drives
-  network: Network locations
+  network: Network
   drive_info: "%{free} free of %{total}"
   search_in: "Search %{name}"
 status:
@@ -257,3 +257,5 @@ net:
   no_backend: "Install kio-fuse (KDE) or gvfs (GNOME) to connect to network drives"
   kde_login: KDE asks for the password when the server needs one.
   not_connected: Not connected
+  empty: No network locations yet
+  empty_line: Connect to a shared folder (smb, sftp…) and it shows up here.

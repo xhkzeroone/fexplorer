@@ -89,6 +89,7 @@ pub enum Action {
     GoDownloads,
     GoPictures,
     GoThisPc,
+    GoNetwork,
     GoTrash,
     FocusAddress,
     FocusSearch,

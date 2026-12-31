@@ -36,6 +36,7 @@ fn supported(a: Action) -> bool {
             | GoDownloads
             | GoPictures
             | GoThisPc
+            | GoNetwork
             | GoTrash
             | SetLanguage(_)
             | SetStartThisPc(_)
@@ -84,6 +85,7 @@ fn run_action(a: Action) {
         GoDownloads => open_dir(dirs::download_dir()),
         GoPictures => open_dir(dirs::picture_dir()),
         GoThisPc => open_window(Some(app::THIS_PC_ARG.into())),
+        GoNetwork => open_window(Some(app::NETWORK_ARG.into())),
         About => open_window(Some(app::ABOUT_ARG.into())),
         GoTrash => {
             let t = fsutil::trash_dir();

@@ -34,18 +34,21 @@ use w11ui::{GlobalMenu, MenuStatus};
 pub enum Loc {
     Dir(PathBuf),
     ThisPc,
+    /// Mạng: các chỗ mạng đã kết nối / đã lưu
+    Network,
 }
 
 impl Loc {
     fn dir(&self) -> Option<&Path> {
         match self {
             Loc::Dir(p) => Some(p),
-            Loc::ThisPc => None,
+            Loc::ThisPc | Loc::Network => None,
         }
     }
     fn title(&self) -> String {
         match self {
             Loc::ThisPc => tr!("place.this_pc"),
+            Loc::Network => tr!("place.network"),
             Loc::Dir(p) => {
                 if Some(p.as_path()) == dirs::home_dir().as_deref() {
                     tr!("place.home")
@@ -67,11 +70,13 @@ static NEXT_TAB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 fn loc_to_payload(l: &Loc) -> String {
     match l {
         Loc::ThisPc => THIS_PC_ARG.into(),
+        Loc::Network => NETWORK_ARG.into(),
         Loc::Dir(p) => p.display().to_string(),
     }
 }
 
 pub const THIS_PC_ARG: &str = "::this-pc";
+pub const NETWORK_ARG: &str = "::network";
 /// Mở cửa sổ mới với hộp Giới thiệu (mục About của menu Desktop).
 pub const ABOUT_ARG: &str = "--about";
 
@@ -81,6 +86,7 @@ fn start_loc(arg: Option<&str>) -> Loc {
     let p = arg.map(PathBuf::from);
     match p {
         Some(p) if p.as_os_str() == THIS_PC_ARG => Loc::ThisPc,
+        Some(p) if p.as_os_str() == NETWORK_ARG => Loc::Network,
         Some(p) if p.is_dir() => Loc::Dir(p),
         Some(p) if p.parent().is_some_and(|d| p.exists() && d.is_dir()) => {
             Loc::Dir(p.parent().unwrap().to_path_buf())
@@ -98,7 +104,7 @@ fn start_tabs(args: &[String]) -> Vec<(Loc, Vec<PathBuf>)> {
     for a in args {
         let loc = start_loc(Some(a));
         let p = PathBuf::from(a);
-        let pick = (a != THIS_PC_ARG && !p.is_dir() && p.exists()).then_some(p);
+        let pick = (a != THIS_PC_ARG && a != NETWORK_ARG && !p.is_dir() && p.exists()).then_some(p);
         match out
             .iter_mut()
             .find(|(l, sel)| *l == loc && pick.is_some() && !sel.is_empty())
@@ -116,6 +122,8 @@ fn start_tabs(args: &[String]) -> Vec<(Loc, Vec<PathBuf>)> {
 fn loc_from_payload(s: &str) -> Loc {
     if s == THIS_PC_ARG {
         Loc::ThisPc
+    } else if s == NETWORK_ARG {
+        Loc::Network
     } else {
         Loc::Dir(PathBuf::from(s))
     }
@@ -214,7 +222,7 @@ impl Tab {
                     self.error = Some(e.to_string());
                 }
             },
-            Loc::ThisPc => self.entries.clear(),
+            Loc::ThisPc | Loc::Network => self.entries.clear(),
         }
         let existing: HashSet<&PathBuf> = self.entries.iter().map(|e| &e.path).collect();
         self.selected.retain(|p| existing.contains(p));
@@ -331,6 +339,8 @@ pub struct App {
     drive_req: Option<DriveReq>,
     /// Nhánh This PC ở menu trái đang bung
     side_pc_open: bool,
+    /// Nhánh Mạng ở menu trái đang bung
+    side_net_open: bool,
     last_check: f64,
     previewer: preview::Previewer,
     menu: Option<GlobalMenu<Action>>,
@@ -409,17 +419,18 @@ pub fn save_start_this_pc(v: bool) {
 }
 
 const CONFIG_SIDE_PC: &str = "fexplorer/sidebar_pc";
+const CONFIG_SIDE_NET: &str = "fexplorer/sidebar_net";
 
-/// Nhánh This PC ở menu trái đang bung (hiện các ổ đĩa) hay thu gọn (mặc định).
-fn side_pc_open() -> bool {
+/// Nhánh ở menu trái (This PC, Mạng) đang bung hay thu gọn (mặc định).
+fn side_open(key: &str) -> bool {
     dirs::config_dir()
-        .and_then(|d| fs::read_to_string(d.join(CONFIG_SIDE_PC)).ok())
+        .and_then(|d| fs::read_to_string(d.join(key)).ok())
         .is_some_and(|s| s.trim() == "open")
 }
 
-fn save_side_pc_open(v: bool) {
+fn save_side_open(key: &str, v: bool) {
     if let Some(d) = dirs::config_dir() {
-        let p = d.join(CONFIG_SIDE_PC);
+        let p = d.join(key);
         let _ = fs::create_dir_all(p.parent().unwrap());
         let _ = fs::write(p, if v { "open" } else { "closed" });
     }
@@ -571,7 +582,8 @@ impl App {
             drives_at: 0.0,
             drives_sig: fsutil::drives_signature(),
             drive_req: None,
-            side_pc_open: side_pc_open(),
+            side_pc_open: side_open(CONFIG_SIDE_PC),
+            side_net_open: side_open(CONFIG_SIDE_NET),
             last_check: 0.0,
             previewer: Default::default(),
             menu,
@@ -643,7 +655,7 @@ impl App {
         t.expanded.clear();
         self.rename = None;
         self.reload_tab(self.active);
-        if self.tab().loc == Loc::ThisPc {
+        if self.tab().loc.dir().is_none() {
             self.drives = fsutil::drives();
         }
     }
@@ -1058,7 +1070,7 @@ impl App {
                             .map(|q| Loc::Dir(q.to_path_buf()))
                             .unwrap_or(Loc::ThisPc),
                     ),
-                    Loc::ThisPc => None,
+                    Loc::ThisPc | Loc::Network => None,
                 };
                 if let Some(u) = up {
                     self.navigate(u);
@@ -1073,6 +1085,7 @@ impl App {
             GoDownloads => self.nav_to = dirs::download_dir().map(Loc::Dir),
             GoPictures => self.nav_to = dirs::picture_dir().map(Loc::Dir),
             GoThisPc => self.nav_to = Some(Loc::ThisPc),
+            GoNetwork => self.nav_to = Some(Loc::Network),
             GoTrash => {
                 let t = fsutil::trash_dir();
                 let _ = fs::create_dir_all(&t);
@@ -1082,7 +1095,7 @@ impl App {
                 let t = self.tab_mut();
                 t.address = Some(match &t.loc {
                     Loc::Dir(p) => p.display().to_string(),
-                    Loc::ThisPc => String::new(),
+                    Loc::ThisPc | Loc::Network => String::new(),
                 });
                 t.address_focus = true;
             }
@@ -1166,7 +1179,7 @@ impl App {
             can_paste: self.clipboard.is_some(),
             can_back: !t.back.is_empty(),
             can_forward: !t.fwd.is_empty(),
-            can_up: t.loc != Loc::ThisPc,
+            can_up: t.loc.dir().is_some(),
             in_dir: t.loc.dir().is_some(),
             pinned: t.loc.dir().is_some_and(crate::pins::is_pinned),
             is_default: t.loc.dir().is_some_and(|d| special_dir(d).is_some()),
@@ -2154,10 +2167,10 @@ impl eframe::App for App {
                     match err {
                         Some(e) => self.errors.push(tr!("err.unmount", e = e)),
                         None => {
-                            // Tab đang mở trong ổ vừa tháo: về This PC
+                            // Tab đang mở trong ổ vừa tháo: về This PC (ổ mạng: về Mạng)
                             for t in &mut self.tabs {
                                 if t.loc.dir().is_some_and(|d| d.starts_with(&mount)) {
-                                    t.loc = Loc::ThisPc;
+                                    t.loc = if net { Loc::Network } else { Loc::ThisPc };
                                     t.entries.clear();
                                     t.selected.clear();
                                 }
@@ -2206,7 +2219,7 @@ impl eframe::App for App {
             // Cắm/rút USB, mount/tháo: quét lại ngay; ở This PC thì cập nhật dung lượng trống mỗi 5 giây
             let sig = fsutil::drives_signature();
             if sig != self.drives_sig
-                || (self.tab().loc == Loc::ThisPc && now - self.drives_at > 5.0)
+                || (self.tab().loc.dir().is_none() && now - self.drives_at > 5.0)
             {
                 self.drives_sig = sig;
                 self.drives_at = now;
@@ -2403,7 +2416,7 @@ impl App {
                             out.push(Action::Forward);
                         }
                     });
-                    ui.add_enabled_ui(t.loc != Loc::ThisPc, |ui| {
+                    ui.add_enabled_ui(t.loc.dir().is_some(), |ui| {
                         if icons::button(ui, Icon::Up, &format!("{} (Alt+↑)", tr!("act.up")), false)
                             .clicked()
                         {
@@ -2494,6 +2507,7 @@ impl App {
                                             Rect::from_center_size(r.center(), vec2(16.0, 16.0));
                                         match loc {
                                             Loc::ThisPc => icons::place(ui, ir, Icon::Pc),
+                                            Loc::Network => icons::place(ui, ir, Icon::Network),
                                             Loc::Dir(d) => match special_dir(d) {
                                                 Some(i) => icons::place(ui, ir, i),
                                                 None => icons::folder(ui, ir),
@@ -2875,7 +2889,7 @@ impl App {
         // StatusBar (shared): 32 high, 12 in, small text, groups 12 apart with a 1 × 16 line
         w11ui::chrome::status_bar(ui, "status", |ui| {
             let t = &self.tabs[self.active];
-            if t.loc != Loc::ThisPc {
+            if t.loc.dir().is_some() {
                 let n = t.visible().len();
                 ui.label(tr!("status.items", n = n));
                 if !t.selected.is_empty() {
@@ -2951,6 +2965,7 @@ impl App {
         let mut new_tab: Option<Loc> = None;
         let mut unpin: Option<PathBuf> = None;
         let mut side_open = self.side_pc_open;
+        let mut net_open = self.side_net_open;
         egui::Panel::left("side")
             .resizable(true)
             .default_size(210.0)
@@ -3096,60 +3111,68 @@ impl App {
                             crate::pins::move_to(&pins[a], &pins[b]);
                         }
                         ui.separator();
-                        // This PC là một nhánh cây: bấm mũi tên (hoặc nhấp đúp) để bung ra các ổ đĩa
-                        let pc = icons::side_row(
-                            ui,
-                            Icon::Pc,
-                            &tr!("place.this_pc"),
-                            cur == Loc::ThisPc,
-                            SIDE_TREE,
-                        );
-                        pc.context_menu(|ui| place_menu(ui, &Loc::ThisPc, &place_req));
-                        let cr = Rect::from_center_size(
-                            pos2(pc.rect.min.x + 15.0, pc.rect.center().y),
-                            vec2(16.0, pc.rect.height()),
-                        );
-                        let chev = ui.interact(cr, pc.id.with("chev"), Sense::click());
-                        let open = ui.ctx().animate_bool(chev.id, side_open);
-                        if ui.is_rect_visible(cr) {
-                            let col = if chev.hovered() {
-                                ui.visuals().strong_text_color()
-                            } else {
-                                ui.visuals().weak_text_color()
-                            };
-                            let ar = Rect::from_center_size(cr.center(), vec2(10.0, 10.0));
-                            let icon = if open > 0.5 {
-                                Icon::ChevronDown
-                            } else {
-                                Icon::ChevronRight
-                            };
-                            icons::paint(ui.painter(), ar, icon, col);
-                        }
-                        if chev.clicked() || pc.double_clicked() {
-                            side_open = !side_open;
-                        } else if pc.clicked() {
-                            go.set(Some(Loc::ThisPc));
-                        }
-                        for d in self.drives.iter().filter(|_| side_open) {
-                            let label = d.label.clone();
-                            let sel = d.mounted && cur == Loc::Dir(d.mount.clone());
-                            let resp = icons::side_row_custom(
-                                ui,
-                                &label,
-                                sel,
-                                SIDE_TREE + 16.0,
-                                false,
-                                |ui, r| drive_icon(ui, r, d),
+                        // This PC và Mạng là nhánh cây: bấm mũi tên (hoặc nhấp đúp) để bung ra
+                        // các ổ đĩa / các chỗ mạng
+                        let tree = |ui: &mut Ui,
+                                    icon: Icon,
+                                    label: &str,
+                                    loc: Loc,
+                                    open_flag: &mut bool,
+                                    net: bool| {
+                            let head = icons::side_row(ui, icon, label, cur == loc, SIDE_TREE);
+                            head.context_menu(|ui| place_menu(ui, &loc, &place_req));
+                            let cr = Rect::from_center_size(
+                                pos2(head.rect.min.x + 15.0, head.rect.center().y),
+                                vec2(16.0, head.rect.height()),
                             );
-                            let resp = resp.on_hover_text(drive_tip(d));
-                            if resp.clicked() {
-                                drive_req.set(Some(DriveReq::Open {
-                                    dev: d.device.clone(),
-                                    new_tab: false,
-                                }));
+                            let chev = ui.interact(cr, head.id.with("chev"), Sense::click());
+                            let open = ui.ctx().animate_bool(chev.id, *open_flag);
+                            if ui.is_rect_visible(cr) {
+                                let col = if chev.hovered() {
+                                    ui.visuals().strong_text_color()
+                                } else {
+                                    ui.visuals().weak_text_color()
+                                };
+                                let ar = Rect::from_center_size(cr.center(), vec2(10.0, 10.0));
+                                let icon = if open > 0.5 {
+                                    Icon::ChevronDown
+                                } else {
+                                    Icon::ChevronRight
+                                };
+                                icons::paint(ui.painter(), ar, icon, col);
                             }
-                            resp.context_menu(|ui| drive_menu(ui, d, &drive_req));
-                        }
+                            if chev.clicked() || head.double_clicked() {
+                                *open_flag = !*open_flag;
+                            } else if head.clicked() {
+                                go.set(Some(loc.clone()));
+                            }
+                            if !*open_flag {
+                                return;
+                            }
+                            for d in self.drives.iter().filter(|d| d.net.is_some() == net) {
+                                let sel = d.mounted && cur == Loc::Dir(d.mount.clone());
+                                let resp = icons::side_row_custom(
+                                    ui,
+                                    &d.label,
+                                    sel,
+                                    SIDE_TREE + 16.0,
+                                    false,
+                                    |ui, r| drive_icon(ui, r, d),
+                                );
+                                let resp = resp.on_hover_text(drive_tip(d));
+                                if resp.clicked() {
+                                    drive_req.set(Some(DriveReq::Open {
+                                        dev: d.device.clone(),
+                                        new_tab: false,
+                                    }));
+                                }
+                                resp.context_menu(|ui| drive_menu(ui, d, drive_req));
+                            }
+                        };
+                        let pc = tr!("place.this_pc");
+                        tree(ui, Icon::Pc, &pc, Loc::ThisPc, &mut side_open, false);
+                        let net = tr!("place.network");
+                        tree(ui, Icon::Network, &net, Loc::Network, &mut net_open, true);
                         ui.separator();
                         row(
                             ui,
@@ -3162,7 +3185,11 @@ impl App {
             });
         if side_open != self.side_pc_open {
             self.side_pc_open = side_open;
-            save_side_pc_open(side_open);
+            save_side_open(CONFIG_SIDE_PC, side_open);
+        }
+        if net_open != self.side_net_open {
+            self.side_net_open = net_open;
+            save_side_open(CONFIG_SIDE_NET, net_open);
         }
         if let Some(l) = go.into_inner() {
             self.nav_to = Some(l);
@@ -3190,6 +3217,10 @@ impl App {
         let loc = self.tab().loc.clone();
         if loc == Loc::ThisPc {
             self.this_pc(ui);
+            return;
+        }
+        if loc == Loc::Network {
+            self.network(ui);
             return;
         }
         // EmptyState (error): icon 32 danger, 40 from the top, title 15 bold, line text_secondary
@@ -3905,15 +3936,64 @@ impl App {
                         }
                     }
                 });
-                // Vị trí mạng: chỗ đang kết nối, và chỗ đã lưu (mờ, bấm đúp để kết nối lại)
-                if self.drives.iter().any(|d| d.net.is_some()) {
-                    ui.add_space(w11ui::tokens::SPACE_24);
-                    ui.label(
-                        RichText::new(tr!("place.network"))
-                            .strong()
-                            .size(w11ui::tokens::TEXT_BODY),
-                    );
-                    ui.add_space(w11ui::tokens::SPACE_8 - ui.spacing().item_spacing.y);
+                if let Some(r) = req.into_inner() {
+                    self.drive_req = Some(r);
+                }
+            });
+        if go.is_some() {
+            sel = None;
+        }
+        self.pc_sel = sel;
+        if let Some(l) = go {
+            self.nav_to = Some(l);
+        }
+        if let Some(r) = preq.into_inner() {
+            self.run_place_req(ui.ctx(), r);
+        }
+    }
+
+    /// Trang Mạng: các chỗ mạng đang kết nối và đã lưu (mờ, bấm đúp để kết nối lại)
+    fn network(&mut self, ui: &mut Ui) {
+        let preq: std::cell::Cell<Option<PlaceReq>> = std::cell::Cell::new(None);
+        let bg = ui.interact(ui.max_rect(), Id::unique("network_bg"), Sense::click());
+        bg.context_menu(|ui| place_menu(ui, &Loc::Network, &preq));
+        let mut sel = self.pc_sel.clone();
+        if bg.clicked() || bg.secondary_clicked() {
+            sel = None;
+        }
+        let tile_bg = |ui: &Ui, rect: Rect, selected: bool, hovered: bool| {
+            let c = w11ui::tokens::colors(ui.visuals());
+            if selected {
+                ui.painter()
+                    .rect_filled(rect, w11ui::tokens::RADIUS_MD, c.accent_tint);
+            } else if hovered {
+                ui.painter()
+                    .rect_filled(rect, w11ui::tokens::RADIUS_MD, c.subtle_hover);
+            }
+        };
+        if !self.drives.iter().any(|d| d.net.is_some()) {
+            empty_state(
+                ui,
+                Icon::Network,
+                false,
+                &tr!("net.empty"),
+                Some(&tr!("net.empty_line")),
+            );
+            ui.vertical_centered(|ui| {
+                ui.add_space(w11ui::tokens::SPACE_16);
+                let ok = fsutil::net_backend().is_some();
+                if ui
+                    .add_enabled(ok, w11ui::button::accent(tr!("act.connect_network")))
+                    .clicked()
+                {
+                    preq.set(Some(PlaceReq::Network));
+                }
+            });
+        } else {
+            let req = std::cell::Cell::new(None);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         for d in &self.drives {
                             let Some(n) = &d.net else { continue };
@@ -3959,18 +4039,12 @@ impl App {
                             }
                         }
                     });
-                }
-                if let Some(r) = req.into_inner() {
-                    self.drive_req = Some(r);
-                }
-            });
-        if go.is_some() {
-            sel = None;
+                });
+            if let Some(r) = req.into_inner() {
+                self.drive_req = Some(r);
+            }
         }
         self.pc_sel = sel;
-        if let Some(l) = go {
-            self.nav_to = Some(l);
-        }
         if let Some(r) = preq.into_inner() {
             self.run_place_req(ui.ctx(), r);
         }
@@ -4224,7 +4298,11 @@ impl App {
                 // tab đang mở trong ổ: rời ra trước để ổ không bị bận
                 for t in &mut self.tabs {
                     if d.mounted && t.loc.dir().is_some_and(|x| x.starts_with(&d.mount)) {
-                        t.loc = Loc::ThisPc;
+                        t.loc = if d.net.is_some() {
+                            Loc::Network
+                        } else {
+                            Loc::ThisPc
+                        };
                         t.entries.clear();
                         t.selected.clear();
                     }
@@ -4857,7 +4935,11 @@ fn special_dir(p: &Path) -> Option<Icon> {
 /// gốc của một ổ đĩa; thư mục khác là icon thư mục.
 fn place_tab_icon(loc: &Loc, drives: &[Drive]) -> TabIcon {
     let Some(p) = loc.dir() else {
-        return TabIcon::Place(Icon::Pc);
+        return TabIcon::Place(if *loc == Loc::Network {
+            Icon::Network
+        } else {
+            Icon::Pc
+        });
     };
     if p == fsutil::trash_dir().as_path() {
         return TabIcon::Place(Icon::Trash);
@@ -5039,13 +5121,18 @@ fn place_menu(ui: &mut Ui, loc: &Loc, req: &std::cell::Cell<Option<PlaceReq>>) {
             if ctxmenu::item(ui, Some(Icon::Refresh), &tr!("act.refresh"), "F5", true).clicked() {
                 pick(ui, PlaceReq::Refresh);
             }
+            let net = fsutil::net_backend().is_some();
+            if *loc == Loc::Network {
+                if ctxmenu::item(ui, Some(Icon::Link), &tr!("act.connect_network"), "", net)
+                    .clicked()
+                {
+                    pick(ui, PlaceReq::Network);
+                }
+                return;
+            }
             let dm = fsutil::disk_manager().is_some();
             if ctxmenu::item(ui, Some(Icon::Drive), &tr!("act.manage_disks"), "", dm).clicked() {
                 pick(ui, PlaceReq::ManageDisks);
-            }
-            let net = fsutil::net_backend().is_some();
-            if ctxmenu::item(ui, Some(Icon::Link), &tr!("act.connect_network"), "", net).clicked() {
-                pick(ui, PlaceReq::Network);
             }
             ctxmenu::separator(ui);
             if ctxmenu::item(ui, Some(Icon::Info), &tr!("act.properties"), "", true).clicked() {
@@ -5269,6 +5356,7 @@ fn rename_field(ui: &mut Ui, rn: &mut Rename, width: f32) {
 fn breadcrumbs(loc: &Loc) -> Vec<(String, Loc)> {
     match loc {
         Loc::ThisPc => vec![(tr!("place.this_pc"), Loc::ThisPc)],
+        Loc::Network => vec![(tr!("place.network"), Loc::Network)],
         Loc::Dir(p) if fsutil::in_trash(p) => {
             // Thùng rác: "Thùng rác › thư mục con…" thay cho ~/.local/share/Trash/files
             let root = fsutil::trash_dir();

@@ -185,6 +185,7 @@ pub fn build(st: &MenuState) -> Vec<M<Action>> {
             M::action(tr!("place.downloads"), GoDownloads).icon("folder-download"),
             M::action(tr!("place.pictures"), GoPictures).icon("folder-pictures"),
             M::action(tr!("place.this_pc"), GoThisPc).icon("computer"),
+            M::action(tr!("place.network"), GoNetwork).icon("network-workgroup"),
             M::action(tr!("place.trash"), GoTrash).icon("user-trash"),
             M::separator(),
             M::action(tr!("act.enter_path"), FocusAddress).shortcut(&["Control", "l"]),
