@@ -7,6 +7,7 @@ macro_rules! tr {
 
 mod actions;
 mod app;
+mod desktopmenu;
 mod docrender;
 mod fm1;
 mod fsutil;
@@ -23,6 +24,7 @@ pub const NEW_WINDOW_ARG: &str = "--new-window";
 
 fn main() -> eframe::Result {
     let mut new_window = false;
+    let mut about = false;
     let mut starts: Vec<String> = vec![];
     if std::env::args().nth(1).as_deref() == Some(fm1::DAEMON_ARG) {
         if let Err(e) = fm1::run() {
@@ -31,9 +33,18 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
+    if std::env::args().nth(1).as_deref() == Some(desktopmenu::DAEMON_ARG) {
+        if let Err(e) = desktopmenu::run() {
+            eprintln!("fexplorer: {e}");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     for a in std::env::args().skip(1) {
         if a == NEW_WINDOW_ARG {
             new_window = true;
+        } else if a == app::ABOUT_ARG {
+            about = true;
         } else if a == app::THIS_PC_ARG {
             starts.push(a);
         } else {
@@ -65,6 +76,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         APP_ID,
         opts,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, starts)))),
+        Box::new(move |cc| {
+            let mut app = app::App::new(cc, starts);
+            app.set_about(about);
+            Ok(Box::new(app))
+        }),
     )
 }

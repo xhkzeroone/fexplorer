@@ -76,6 +76,20 @@ busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DB
 A Dolphin already serving it (`dolphin --daemon`) keeps it until it quits or you log in again.
 Remove the file to give it back to Dolphin.
 
+### Menu when no window is active
+
+`fexplorer --desktop-menu` is a small process without a window that gives the Plasma global menu
+something to show when no window is active, like Finder on macOS: new window, new folder or text
+document on the desktop, terminal, and the places of the Go menu. It needs the widget in
+[wappmenu](https://github.com/xhkzeroone/wappmenu) in place of Plasma's own. Start it at login:
+
+```sh
+install -Dm644 fexplorer/assets/fexplorer-desktop-menu.service \
+  ~/.config/systemd/user/fexplorer-desktop-menu.service
+systemctl --user daemon-reload
+systemctl --user enable --now fexplorer-desktop-menu
+```
+
 ## Keyboard shortcuts
 
 | Keys | Action |

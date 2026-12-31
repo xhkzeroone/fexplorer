@@ -72,6 +72,8 @@ fn loc_to_payload(l: &Loc) -> String {
 }
 
 pub const THIS_PC_ARG: &str = "::this-pc";
+/// Mở cửa sổ mới với hộp Giới thiệu (mục About của menu Desktop).
+pub const ABOUT_ARG: &str = "--about";
 
 /// Nơi mở của một tham số dòng lệnh: This PC, thư mục, thư mục chứa file;
 /// không có (hoặc không tồn tại) thì nơi bắt đầu mặc định (This PC hoặc Home).
@@ -390,13 +392,13 @@ pub fn init_language() {
 const CONFIG_START: &str = "fexplorer/start";
 
 /// Mở app thì hiện This PC (mặc định) hay thư mục Home. Lưu ở `~/.config/fexplorer/start`.
-fn start_this_pc() -> bool {
+pub fn start_this_pc() -> bool {
     dirs::config_dir()
         .and_then(|d| fs::read_to_string(d.join(CONFIG_START)).ok())
         .is_none_or(|s| s.trim() != "home")
 }
 
-fn save_start_this_pc(v: bool) {
+pub fn save_start_this_pc(v: bool) {
     if let Some(d) = dirs::config_dir() {
         let p = d.join(CONFIG_START);
         let _ = fs::create_dir_all(p.parent().unwrap());
@@ -504,7 +506,7 @@ fn save_preview(on: bool) {
     }
 }
 
-fn save_language(code: &str) {
+pub fn save_language(code: &str) {
     if let Some(d) = dirs::config_dir() {
         let p = d.join(CONFIG_LANG);
         let _ = fs::create_dir_all(p.parent().unwrap());
@@ -513,6 +515,11 @@ fn save_language(code: &str) {
 }
 
 impl App {
+    /// Mở sẵn hộp Giới thiệu ([`ABOUT_ARG`]).
+    pub fn set_about(&mut self, on: bool) {
+        self.about |= on;
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, starts: Vec<String>) -> Self {
         let ctx = &cc.egui_ctx;
         // cũng cài bộ nạp ảnh (icon theme, ảnh lớn được thu nhỏ trước khi lên GPU)

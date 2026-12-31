@@ -202,3 +202,37 @@ pub fn build(st: &MenuState) -> Vec<M<Action>> {
     );
     vec![file, edit, view, go, help]
 }
+
+/// Menu khi không có cửa sổ nào (`desktopmenu`): lấy từ `build`, chỉ giữ các mục mà `keep`
+/// nhận, nên sửa `build` thì menu này đổi theo. Bỏ phím tắt: không có cửa sổ để nhận phím.
+pub fn build_windowless(st: &MenuState, keep: fn(Action) -> bool) -> Vec<M<Action>> {
+    prune(build(st), keep)
+}
+
+fn prune(items: Vec<M<Action>>, keep: fn(Action) -> bool) -> Vec<M<Action>> {
+    let mut out: Vec<M<Action>> = vec![];
+    for mut m in items {
+        if m.separator {
+            // không để vạch ngăn ở đầu hay hai vạch liền nhau
+            if out.last().is_some_and(|l| !l.separator) {
+                out.push(m);
+            }
+            continue;
+        }
+        m.shortcut = None;
+        match m.action {
+            Some(a) if keep(a) => out.push(m),
+            Some(_) => {}
+            None => {
+                m.children = prune(m.children, keep);
+                if !m.children.is_empty() {
+                    out.push(m);
+                }
+            }
+        }
+    }
+    if out.last().is_some_and(|l| l.separator) {
+        out.pop();
+    }
+    out
+}

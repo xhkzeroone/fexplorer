@@ -1,0 +1,14 @@
+[Unit]
+Description=fexplorer menu in the Plasma global menu when no window is active
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/fexplorer --desktop-menu
+Restart=on-failure
+RestartSec=2
+# windows opened from the menu must outlive a restart of this service
+KillMode=process
+
+[Install]
+WantedBy=graphical-session.target
