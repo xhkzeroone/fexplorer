@@ -2257,6 +2257,8 @@ impl eframe::App for App {
         for a in std::mem::take(&mut self.pending) {
             self.run(&ctx, a);
         }
+        // ổ đĩa bấm ở menu trái hay ở This PC: chạy ngay, ở trang nào cũng vậy
+        self.run_drive_req(&ctx);
         if let Some(loc) = self.nav_to.take() {
             self.navigate(loc);
             // vẽ ngay nơi mới: không thì phải đợi sự kiện chuột kế tiếp (trông như phải bấm hai lần)
@@ -3911,7 +3913,6 @@ impl App {
         if let Some(r) = preq.into_inner() {
             self.run_place_req(ui.ctx(), r);
         }
-        self.run_drive_req(ui.ctx());
     }
 
     /// Hộp thoại của This PC: Thuộc tính (thông tin máy), Kết nối ổ mạng
