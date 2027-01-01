@@ -48,7 +48,8 @@ Then the desktop entry (its right-click actions open a new window, This PC, Home
 Documents, Downloads and Pictures):
 
 ```sh
-sed "s|^Exec=fexplorer|Exec=$HOME/.cargo/bin/fexplorer|" fexplorer/assets/fexplorer.desktop \
+sed -e "s|^Exec=fexplorer|Exec=$HOME/.cargo/bin/fexplorer|" \
+  -e "s|^X-W11-Tile=fexplorer|X-W11-Tile=$HOME/.cargo/bin/fexplorer|" fexplorer/assets/fexplorer.desktop \
   > ~/.local/share/applications/fexplorer.desktop
 ```
 
@@ -56,6 +57,14 @@ sed "s|^Exec=fexplorer|Exec=$HOME/.cargo/bin/fexplorer|" fexplorer/assets/fexplo
 folders as tabs in the window used last when one is open; files of one folder share a tab. That window is brought to the front; when it cannot be (on Wayland, started without an activation token, e.g. from a terminal), a new window opens instead.
 `--new-window` always opens a window. Without arguments (Meta+E) it opens a new window, as on
 Windows.
+
+### Live tile
+
+On the Start screen of [wdock](https://github.com/xhkzeroone/wdock) (Start: full screen), the
+File Explorer tile shows how full the drive of the home folder is (big percent, free and total;
+the tile turns red under 10% free), the files opened lately (`recently-used.xbel`) and, on a
+wide or large tile, the pinned folders. A window writes it when it opens and when a folder is
+pinned or unpinned; otherwise the dock runs `fexplorer --tile` every 30 minutes (`X-W11-Tile`).
 
 ### "Show in folder" of other apps
 

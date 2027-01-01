@@ -537,6 +537,8 @@ impl App {
         let ctx = &cc.egui_ctx;
         // cũng cài bộ nạp ảnh (icon theme, ảnh lớn được thu nhỏ trước khi lên GPU)
         w11ui::style::install(ctx, &w11ui::style::Options::default());
+        // live tile của Start screen (wdock): chỗ trống, file gần đây, thư mục ghim
+        crate::tile::publish_soon();
 
         let starts = start_tabs(&starts);
         let instance = match w11ui::instance::Instance::listen(crate::APP_ID, ctx) {

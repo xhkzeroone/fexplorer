@@ -911,7 +911,7 @@ pub fn drives() -> Vec<Drive> {
     out
 }
 
-fn statvfs(p: &str) -> Option<(u64, u64)> {
+pub fn statvfs(p: &str) -> Option<(u64, u64)> {
     let c = CString::new(p).ok()?;
     // SAFETY: struct statvfs được khởi tạo zero và chỉ đọc sau khi gọi thành công.
     unsafe {

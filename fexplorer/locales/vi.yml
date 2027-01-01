@@ -259,3 +259,9 @@ net:
   not_connected: Chưa kết nối
   empty: Chưa có chỗ mạng nào
   empty_line: Kết nối một thư mục chia sẻ (smb, sftp…) để nó hiện ở đây.
+tile:
+  used: "đã dùng"
+  free: "trống %{free}"
+  of: "trên %{total}"
+  recent: "Gần đây"
+  pinned: "Đã ghim"

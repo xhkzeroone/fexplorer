@@ -17,6 +17,7 @@ mod office;
 mod pins;
 mod preview;
 mod servicemenu;
+mod tile;
 
 /// App id: Wayland app id, và thư mục chứa socket "một cửa sổ nhận".
 pub const APP_ID: &str = "fexplorer";
@@ -33,6 +34,10 @@ fn main() -> eframe::Result {
             std::process::exit(1);
         }
         return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("--tile") {
+        // live tile của Start screen wdock (X-W11-Tile): ghi rồi thoát
+        std::process::exit(tile::run());
     }
     if std::env::args().nth(1).as_deref() == Some(desktopmenu::DAEMON_ARG) {
         if let Err(e) = desktopmenu::run() {

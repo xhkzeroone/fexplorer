@@ -63,6 +63,8 @@ fn save(p: &mut Pins) {
         let _ = fs::rename(&tmp, &f);
     }
     p.mtime = mtime();
+    // tile rộng / lớn liệt kê các thư mục ghim
+    crate::tile::publish_soon();
 }
 
 /// Danh sách thư mục đang ghim, theo thứ tự.

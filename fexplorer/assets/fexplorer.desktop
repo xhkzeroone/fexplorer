@@ -13,6 +13,8 @@ Categories=System;FileManager;Utility;
 MimeType=inode/directory;
 StartupWMClass=fexplorer
 X-KDE-Shortcuts=Meta+E
+X-W11-Tile=fexplorer --tile
+X-W11-Tile-Interval=1800
 Actions=new-window;this-pc;home;desktop;documents;downloads;pictures;
 
 [Desktop Action new-window]

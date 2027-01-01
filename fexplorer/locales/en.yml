@@ -259,3 +259,9 @@ net:
   not_connected: Not connected
   empty: No network locations yet
   empty_line: Connect to a shared folder (smb, sftp…) and it shows up here.
+tile:
+  used: "used"
+  free: "%{free} free"
+  of: "of %{total}"
+  recent: "Recent"
+  pinned: "Pinned"
