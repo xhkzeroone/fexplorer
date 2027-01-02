@@ -330,6 +330,12 @@ pub struct App {
     focus_search: bool,
     icon_cols: usize,
     busy: usize,
+    /// Of `busy`, the jobs that only read (folder sizes): closing need not wait for them.
+    sizing: usize,
+    /// Closed while files were being copied, moved, deleted or a drive (un)mounted: the window
+    /// is hidden and closes once they are done (ending the process would cut them off).
+    close_after_jobs: bool,
+    errors_before_close: usize,
     job_tx: Sender<JobMsg>,
     job_rx: Receiver<JobMsg>,
     drives: Vec<Drive>,
@@ -578,6 +584,9 @@ impl App {
             focus_search: false,
             icon_cols: 1,
             busy: 0,
+            sizing: 0,
+            close_after_jobs: false,
+            errors_before_close: 0,
             job_tx,
             job_rx,
             drives: fsutil::drives(),
@@ -664,6 +673,36 @@ impl App {
 
     fn set_status(&mut self, ctx: &egui::Context, s: impl Into<String>) {
         self.status = Some((s.into(), ctx.input(|i| i.time)));
+    }
+
+    /// Files still being copied, moved or deleted (or a drive mounted or ejected).
+    fn changing(&self) -> bool {
+        self.busy > self.sizing
+    }
+
+    /// Closing (the window's ×, Quit, or its last tab dropped on another window) while files
+    /// are being changed: hide the window and let the jobs finish, then close. A job that
+    /// failed shows the window again with its errors.
+    fn close_when_jobs_done(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested()) && self.changing() && !self.close_after_jobs {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.close_after_jobs = true;
+            self.errors_before_close = self.errors.len();
+        }
+        if !self.close_after_jobs {
+            return;
+        }
+        if self.errors.len() > self.errors_before_close {
+            // something went wrong: show it rather than leave
+            self.close_after_jobs = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        } else if !self.changing() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
     }
 
     fn spawn_job(&mut self, ctx: &egui::Context, f: impl FnOnce() -> JobMsg + Send + 'static) {
@@ -843,6 +882,7 @@ impl App {
                 if let Some(p) = p {
                     if p.is_dir() && !self.stats.contains_key(&p) {
                         let q = p.clone();
+                        self.sizing += 1;
                         self.spawn_job(ctx, move || JobMsg::Stats {
                             stats: fsutil::dir_stats(&q),
                             path: q,
@@ -2068,6 +2108,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.close_when_jobs_done(&ctx);
 
         // Global menu: gắn vào cửa sổ (lần đầu) và nhận hành động
         if let Some(m) = &mut self.menu {
@@ -2140,6 +2181,7 @@ impl eframe::App for App {
                 }
                 JobMsg::Stats { path, stats } => {
                     self.busy = self.busy.saturating_sub(1);
+                    self.sizing = self.sizing.saturating_sub(1);
                     self.stats.insert(path, stats);
                 }
                 JobMsg::Mounted { result, new_tab } => {
@@ -4201,6 +4243,7 @@ impl App {
             PlaceReq::Properties(p) => {
                 if !self.stats.contains_key(&p) {
                     let q = p.clone();
+                    self.sizing += 1;
                     self.spawn_job(ctx, move || JobMsg::Stats {
                         stats: fsutil::dir_stats(&q),
                         path: q,
