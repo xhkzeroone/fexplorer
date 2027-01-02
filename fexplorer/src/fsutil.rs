@@ -282,7 +282,105 @@ pub fn unique_new(dir: &Path, base: &str, ext: &str) -> PathBuf {
     unreachable!()
 }
 
+/// Stop asked for the copies, moves and deletes running (the Stop button, or Stop and close).
+/// They stop at a safe point: a file half copied is removed from the destination (it is ours,
+/// made by this copy), the sources are never touched.
+static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn request_stop(on: bool) {
+    STOP.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn stop_requested() -> bool {
+    STOP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The error of a copy or move that was stopped (not shown as a failure).
+pub fn is_stopped(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::Interrupted
+}
+
+fn stopped() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "stopped")
+}
+
+/// Copy one file in pieces, so it can stop in the middle. The destination must not exist (it
+/// is never overwritten); if the copy stops or fails, the part written is removed again.
+fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    let mut from = fs::File::open(src)?;
+    let perm = from.metadata()?.permissions();
+    let mut to = fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+    let r = (|| -> io::Result<()> {
+        // copy_file_range first (in the kernel; shares blocks on btrfs/XFS), read/write if the
+        // file systems cannot
+        let mut fast = true;
+        loop {
+            if stop_requested() {
+                return Err(stopped());
+            }
+            if fast {
+                // SAFETY: two open files, offsets taken from (and moved in) the files
+                let n = unsafe {
+                    libc::copy_file_range(
+                        from.as_raw_fd(),
+                        std::ptr::null_mut(),
+                        to.as_raw_fd(),
+                        std::ptr::null_mut(),
+                        16 << 20,
+                        0,
+                    )
+                };
+                if n == 0 {
+                    return Ok(());
+                }
+                if n > 0 {
+                    continue;
+                }
+                let e = io::Error::last_os_error();
+                match e.raw_os_error() {
+                    Some(libc::EINTR) => continue,
+                    Some(libc::EXDEV | libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP | libc::EPERM) => {
+                        fast = false;
+                    }
+                    _ => return Err(e),
+                }
+            } else {
+                let mut buf = vec![0u8; 1 << 20];
+                loop {
+                    if stop_requested() {
+                        return Err(stopped());
+                    }
+                    let n = match from.read(&mut buf) {
+                        Ok(0) => return Ok(()),
+                        Ok(n) => n,
+                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(e),
+                    };
+                    to.write_all(&buf[..n])?;
+                }
+            }
+        }
+    })();
+    match r {
+        Ok(()) => {
+            drop(to);
+            let _ = fs::set_permissions(dst, perm);
+            Ok(())
+        }
+        Err(e) => {
+            drop(to);
+            let _ = fs::remove_file(dst);
+            Err(e)
+        }
+    }
+}
+
 pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
+    if stop_requested() {
+        return Err(stopped());
+    }
     let meta = fs::symlink_metadata(src)?;
     if meta.file_type().is_symlink() {
         let target = fs::read_link(src)?;
@@ -295,7 +393,7 @@ pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
         }
         let _ = fs::set_permissions(dst, meta.permissions());
     } else {
-        fs::copy(src, dst)?;
+        copy_file(src, dst)?;
     }
     Ok(())
 }
@@ -303,7 +401,8 @@ pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
 pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
     match fs::rename(src, dst) {
         Ok(()) => Ok(()),
-        // Khác phân vùng (EXDEV) -> sao chép rồi xoá
+        // Khác phân vùng (EXDEV) -> sao chép rồi xoá; nguồn chỉ bị xoá khi đã chép xong hết
+        // (dừng hay lỗi giữa chừng: nguồn còn nguyên)
         Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
             copy_recursive(src, dst)?;
             if fs::symlink_metadata(src)?.is_dir() {
@@ -1273,6 +1372,47 @@ mod zip_tests {
 
 #[cfg(test)]
 mod phone_tests {
+    /// Copying, stopping a copy: files are never overwritten, a stopped copy leaves no half file
+    /// and the source as it was. (One test: the stop flag is shared by the process.)
+    #[test]
+    fn copy_stops_safely() {
+        let dir = std::env::temp_dir().join(format!("fx-copy-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src/sub")).unwrap();
+        let big: Vec<u8> = (0..(64u32 << 20)).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        fs::write(dir.join("src/big.bin"), &big).unwrap();
+        fs::write(dir.join("src/sub/a.txt"), b"hello").unwrap();
+
+        // a whole copy is exact
+        request_stop(false);
+        copy_recursive(&dir.join("src"), &dir.join("copy")).unwrap();
+        assert_eq!(fs::read(dir.join("copy/big.bin")).unwrap(), big);
+        assert_eq!(fs::read(dir.join("copy/sub/a.txt")).unwrap(), b"hello");
+
+        // an existing file is never overwritten
+        fs::write(dir.join("keep.txt"), b"mine").unwrap();
+        assert!(copy_file(&dir.join("src/sub/a.txt"), &dir.join("keep.txt")).is_err());
+        assert_eq!(fs::read(dir.join("keep.txt")).unwrap(), b"mine");
+
+        // stopped in the middle of a file: no half file at the destination
+        let (s, d) = (dir.join("src/big.bin"), dir.join("half.bin"));
+        let t = std::thread::spawn(move || copy_file(&s, &d));
+        request_stop(true);
+        let r = t.join().unwrap();
+        request_stop(false);
+        assert!(r.as_ref().is_err_and(is_stopped), "{r:?}");
+        assert!(fs::symlink_metadata(dir.join("half.bin")).is_err());
+
+        // a move between file systems that is stopped leaves the source whole
+        request_stop(true);
+        let r = copy_recursive(&dir.join("src"), &dir.join("moved"));
+        request_stop(false);
+        assert!(r.is_err_and(|e| is_stopped(&e)));
+        assert_eq!(fs::read(dir.join("src/big.bin")).unwrap(), big);
+        assert_eq!(fs::read(dir.join("src/sub/a.txt")).unwrap(), b"hello");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

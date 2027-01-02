@@ -98,6 +98,8 @@ place:
   drive_info: "Trống %{free} / %{total}"
   search_in: "Tìm trong %{name}"
 status:
+  stop: Dừng
+  stopped: "Đã dừng: %{n} mục đã xong, phần còn lại vẫn ở chỗ cũ"
   extracted: "Đã giải nén %{n} tệp"
   mounting: "Đang mount %{name}…"
   unmounted: "Có thể rút %{name} ra an toàn"
@@ -139,6 +141,11 @@ err:
   exists: "\"%{name}\" đã tồn tại trong thư mục này"
   not_found: "Không tìm thấy \"%{path}\""
 dialog:
+  busy_title: Đang chép tệp
+  busy_text: "Vẫn đang chép, di chuyển hoặc xoá tệp. Đóng bây giờ sẽ để lại tệp chép dở, nên cửa sổ chỉ đóng khi việc này xong hoặc đã dừng."
+  busy_keep: Tiếp tục chép
+  busy_stop: Dừng và đóng
+  busy_stopping: "Đang dừng… (bỏ tệp đang chép dở ở đích, tệp gốc không bị đụng tới)"
   open_with_title: Bạn muốn mở tệp này bằng gì?
   search_apps: Tìm ứng dụng
   other_apps: Ứng dụng khác

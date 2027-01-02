@@ -98,6 +98,8 @@ place:
   drive_info: "%{free} free of %{total}"
   search_in: "Search %{name}"
 status:
+  stop: Stop
+  stopped: "Stopped: %{n} items done, the rest is where it was"
   extracted: "Extracted %{n} archives"
   mounting: "Mounting %{name}…"
   unmounted: "%{name} can be safely removed"
@@ -139,6 +141,11 @@ err:
   exists: "\"%{name}\" already exists in this folder"
   not_found: "Can't find \"%{path}\""
 dialog:
+  busy_title: Copying files
+  busy_text: "Files are still being copied, moved or deleted. Closing now would leave a file half copied, so the window closes only once this is done or stopped."
+  busy_keep: Keep copying
+  busy_stop: Stop and close
+  busy_stopping: "Stopping… (the file half copied is removed from the destination; the originals are not touched)"
   open_with_title: How do you want to open this file?
   search_apps: Search apps
   other_apps: Other apps

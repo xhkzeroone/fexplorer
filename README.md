@@ -17,9 +17,14 @@ Windows 11 style File Explorer for Linux (KDE Plasma first, Wayland), built on
 - A menu bar like macOS with [wappmenu](https://github.com/xhkzeroone/wappmenu): File Explorer's
   menus on the desktop when no window is active, as Finder's.
 - Drag and drop of files with other apps over Wayland.
-- Copying, moving and deleting run in the background and are never cut off: closing the window,
-  or dragging its last tab onto another window, hides it and lets them finish first (if one
-  fails, the window comes back with the error).
+- Copying, moving and deleting run in the background and are never cut off: while they run
+  the window does not close, a dialog says why (*Keep copying* / *Stop and close*), and the
+  status bar has a *Stop* button. Stopping is safe for your data: the file being copied is
+  removed from the destination (never from where it came from), the files already copied stay
+  whole, nothing existing is overwritten, and a move between drives deletes the originals only
+  once everything is copied.
+- A tab dragged to another window keeps its Back/Forward history, selection, view, sorting and
+  hidden-files choice.
 - Preview pane and Quick Look (Space): images, text and source code with syntax colours, PDF,
   Word/Excel/PowerPoint and OpenDocument, CSV, Markdown, and the listing of archives, all
   without LibreOffice.

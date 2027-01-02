@@ -51,7 +51,8 @@ fn main() -> eframe::Result {
             new_window = true;
         } else if a == app::ABOUT_ARG {
             about = true;
-        } else if a == app::THIS_PC_ARG || a == app::NETWORK_ARG {
+        } else if a == app::THIS_PC_ARG || a == app::NETWORK_ARG || a.contains('\n') {
+            // (with a new line: a tab torn off another window, its location and state)
             starts.push(a);
         } else {
             let p = match a.strip_prefix("file://") {

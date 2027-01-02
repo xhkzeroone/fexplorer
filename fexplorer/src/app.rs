@@ -129,6 +129,116 @@ fn loc_from_payload(s: &str) -> Loc {
     }
 }
 
+/// Marks the rest of a tab payload (after the location, on its own line): the tab's history,
+/// selection and view, so a tab moved to another window keeps them. A payload without it (from
+/// an older fexplorer) is only the location.
+const TAB_STATE: &str = "\n#tab\n";
+
+/// What a moved tab takes along besides its location.
+#[derive(Debug, Default, PartialEq)]
+struct TabState {
+    back: Vec<Loc>,
+    fwd: Vec<Loc>,
+    selected: Vec<PathBuf>,
+    expanded: Vec<PathBuf>,
+    view: Option<ViewMode>,
+    sort: Option<SortKey>,
+    desc: bool,
+    hidden: bool,
+    preview: bool,
+    search: String,
+}
+
+fn esc(s: &str) -> String {
+    s.replace('%', "%25").replace('\n', "%0A")
+}
+
+fn unesc(s: &str) -> String {
+    String::from_utf8_lossy(&fsutil::percent_decode(s)).into_owned()
+}
+
+fn view_name(v: ViewMode) -> &'static str {
+    match v {
+        ViewMode::Details => "details",
+        ViewMode::Icons => "icons",
+        ViewMode::Tree => "tree",
+    }
+}
+
+fn sort_name(k: SortKey) -> &'static str {
+    match k {
+        SortKey::Name => "name",
+        SortKey::Modified => "modified",
+        SortKey::Type => "type",
+        SortKey::Size => "size",
+    }
+}
+
+/// The drag payload of a tab: its location, then its state.
+fn tab_payload(t: &Tab) -> String {
+    let mut out = loc_to_payload(&t.loc);
+    out.push_str(TAB_STATE);
+    let mut line = |k: &str, v: &str| {
+        out.push_str(k);
+        out.push('=');
+        out.push_str(&esc(v));
+        out.push('\n');
+    };
+    for l in &t.back {
+        line("b", &loc_to_payload(l));
+    }
+    for l in &t.fwd {
+        line("f", &loc_to_payload(l));
+    }
+    let mut sel: Vec<&PathBuf> = t.selected.iter().collect();
+    sel.sort();
+    for p in sel {
+        line("sel", &p.to_string_lossy());
+    }
+    for p in &t.expanded {
+        line("x", &p.to_string_lossy());
+    }
+    line("view", view_name(t.view));
+    line("sort", sort_name(t.sort));
+    line("desc", if t.desc { "1" } else { "0" });
+    line("hidden", if t.hidden { "1" } else { "0" });
+    line("preview", if t.show_preview { "1" } else { "0" });
+    if !t.search.is_empty() {
+        line("q", &t.search);
+    }
+    out
+}
+
+/// Location and state of a tab payload (`None`: only a location, from an older fexplorer).
+fn split_tab_payload(s: &str) -> (&str, Option<TabState>) {
+    let Some((loc, rest)) = s.split_once(TAB_STATE) else {
+        return (s, None);
+    };
+    let mut st = TabState::default();
+    for l in rest.lines() {
+        let Some((k, v)) = l.split_once('=') else { continue };
+        let v = unesc(v);
+        match k {
+            "b" => st.back.push(loc_from_payload(&v)),
+            "f" => st.fwd.push(loc_from_payload(&v)),
+            "sel" => st.selected.push(PathBuf::from(v)),
+            "x" => st.expanded.push(PathBuf::from(v)),
+            "view" => {
+                st.view = [ViewMode::Details, ViewMode::Icons, ViewMode::Tree]
+                    .into_iter()
+                    .find(|m| view_name(*m) == v)
+            }
+            "sort" => st.sort = SortKey::ALL.into_iter().find(|k| sort_name(*k) == v),
+            "desc" => st.desc = v == "1",
+            "hidden" => st.hidden = v == "1",
+            "preview" => st.preview = v == "1",
+            "q" => st.search = v,
+            _ => {}
+        }
+    }
+    (loc, Some(st))
+}
+
 struct Tab {
     id: u64,
     loc: Loc,
@@ -250,6 +360,23 @@ impl Tab {
     }
 
     /// Chọn các mục này (sau khi nạp) và cuộn tới mục đầu.
+    /// The state it had in the window it came from (before `load`; select after it).
+    fn restore(&mut self, st: &TabState) {
+        self.back = st.back.clone();
+        self.fwd = st.fwd.clone();
+        self.expanded = st.expanded.iter().cloned().collect();
+        if let Some(v) = st.view {
+            self.view = v;
+        }
+        if let Some(k) = st.sort {
+            self.sort = k;
+        }
+        self.desc = st.desc;
+        self.hidden = st.hidden;
+        self.show_preview = st.preview;
+        self.search = st.search.clone();
+    }
+
     fn select_paths(&mut self, ps: &[PathBuf]) {
         if ps.is_empty() {
             return;
@@ -335,6 +462,8 @@ pub struct App {
     /// Closed while files were being copied, moved, deleted or a drive (un)mounted: the window
     /// is hidden and closes once they are done (ending the process would cut them off).
     close_after_jobs: bool,
+    /// The dialog "files are being copied" (a close while they were).
+    close_blocked: bool,
     errors_before_close: usize,
     job_tx: Sender<JobMsg>,
     job_rx: Receiver<JobMsg>,
@@ -546,6 +675,14 @@ impl App {
         // live tile của Start screen (wdock): chỗ trống, file gần đây, thư mục ghim
         crate::tile::publish_soon();
 
+        // a tab torn off another window: its location and state
+        let (starts, moved) = match starts.as_slice() {
+            [one] if one.contains(TAB_STATE) => {
+                let (loc, st) = split_tab_payload(one);
+                (vec![loc.to_owned()], st)
+            }
+            _ => (starts, None),
+        };
         let starts = start_tabs(&starts);
         let instance = match w11ui::instance::Instance::listen(crate::APP_ID, ctx) {
             Ok(i) => Some(i),
@@ -586,6 +723,7 @@ impl App {
             busy: 0,
             sizing: 0,
             close_after_jobs: false,
+            close_blocked: false,
             errors_before_close: 0,
             job_tx,
             job_rx,
@@ -613,9 +751,15 @@ impl App {
             open_with: None,
             chooser: None,
         };
+        if let Some(st) = &moved {
+            app.tabs[0].restore(st);
+        }
         for (i, (_, pick)) in starts.iter().enumerate() {
             app.reload_tab(i);
             app.tabs[i].select_paths(pick);
+        }
+        if let Some(st) = &moved {
+            app.tabs[0].select_paths(&st.selected);
         }
         app
     }
@@ -681,28 +825,83 @@ impl App {
     }
 
     /// Closing (the window's ×, Quit, or its last tab dropped on another window) while files
-    /// are being changed: hide the window and let the jobs finish, then close. A job that
-    /// failed shows the window again with its errors.
+    /// are being changed is not allowed: ending the process would leave a file half copied or a
+    /// move half done. A dialog says so; the window closes only once the jobs have ended (done,
+    /// or stopped with Stop and close).
     fn close_when_jobs_done(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().close_requested()) && self.changing() && !self.close_after_jobs {
+        if ctx.input(|i| i.viewport().close_requested()) && self.changing() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            self.close_after_jobs = true;
-            self.errors_before_close = self.errors.len();
+            if !self.close_blocked {
+                self.close_blocked = true;
+                self.close_after_jobs = false;
+            }
         }
-        if !self.close_after_jobs {
+        if !self.changing() {
+            fsutil::request_stop(false);
+            if self.close_blocked {
+                self.close_blocked = false;
+                // stopped to close: close now, unless something failed (it is shown first)
+                if self.close_after_jobs && self.errors.len() == self.errors_before_close {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                self.close_after_jobs = false;
+            }
+        }
+    }
+
+    /// The dialog of a close while files are being changed.
+    fn close_blocked_dialog(&mut self, ctx: &egui::Context) {
+        if !self.close_blocked {
             return;
         }
-        if self.errors.len() > self.errors_before_close {
-            // something went wrong: show it rather than leave
-            self.close_after_jobs = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        } else if !self.changing() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        } else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        let (mut keep, mut stop) = (false, false);
+        let stopping = self.close_after_jobs;
+        let open = w11ui::chrome::dialog_window(
+            ctx,
+            "close_blocked",
+            &tr!("dialog.busy_title"),
+            [w11ui::tokens::DIALOG_W, 150.0],
+            |ui| {
+                w11ui::chrome::dialog_body(
+                    ui,
+                    |ui| {
+                        if stopping {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_SM));
+                                ui.label(tr!("dialog.busy_stopping"));
+                            });
+                        } else {
+                            ui.add(egui::Label::new(tr!("dialog.busy_text")).wrap());
+                        }
+                    },
+                    |ui| {
+                        if stopping {
+                            return;
+                        }
+                        if ui
+                            .add(w11ui::button::standard(tr!("dialog.busy_keep")).dialog())
+                            .clicked()
+                        {
+                            keep = true;
+                        }
+                        if ui
+                            .add(w11ui::button::danger(tr!("dialog.busy_stop")).dialog())
+                            .clicked()
+                        {
+                            stop = true;
+                        }
+                    },
+                );
+            },
+        );
+        if stop {
+            fsutil::request_stop(true);
+            self.close_after_jobs = true;
+            self.errors_before_close = self.errors.len();
+        } else if (keep || !open) && !stopping {
+            self.close_blocked = false;
         }
+        ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
     fn spawn_job(&mut self, ctx: &egui::Context, f: impl FnOnce() -> JobMsg + Send + 'static) {
@@ -718,6 +917,7 @@ impl App {
     fn paste_into(&mut self, ctx: &egui::Context, srcs: Vec<PathBuf>, cut: bool, dest: PathBuf) {
         self.spawn_job(ctx, move || {
             let (mut errors, mut created) = (vec![], vec![]);
+            let mut stopped = false;
             for s in srcs {
                 let name = s
                     .file_name()
@@ -738,10 +938,18 @@ impl App {
                 };
                 match r {
                     Ok(()) => created.push(target),
+                    Err(e) if fsutil::is_stopped(&e) => {
+                        // the file half copied is gone again; what was done stays, the rest
+                        // (and every source) is left as it was
+                        stopped = true;
+                        break;
+                    }
                     Err(e) => errors.push(format!("{name}: {e}")),
                 }
             }
-            let msg = if cut {
+            let msg = if stopped {
+                tr!("status.stopped", n = created.len())
+            } else if cut {
                 tr!("status.moved", n = created.len())
             } else {
                 tr!("status.copied", n = created.len())
@@ -938,6 +1146,9 @@ impl App {
                     let mut errors = vec![];
                     let mut n = 0;
                     for p in &items {
+                        if fsutil::stop_requested() {
+                            break;
+                        }
                         match fsutil::restore_from_trash(p) {
                             Ok(_) => n += 1,
                             Err(e) => errors.push(format!("{}: {e}", p.display())),
@@ -1492,8 +1703,15 @@ impl App {
         match o {
             Outcome::Received { at, payload } => {
                 let at = at.min(self.tabs.len());
-                let mut t = Tab::new(loc_from_payload(&payload));
+                let (loc, st) = split_tab_payload(&payload);
+                let mut t = Tab::new(loc_from_payload(loc));
+                if let Some(st) = &st {
+                    t.restore(st);
+                }
                 t.load();
+                if let Some(st) = &st {
+                    t.select_paths(&st.selected);
+                }
                 self.tabs.insert(at, t);
                 self.active = at;
                 self.rename = None;
@@ -1516,7 +1734,7 @@ impl App {
             Outcome::Detach { id, .. } => {
                 if self.tabs.len() > 1 {
                     if let Some(i) = find(&self.tabs, &id) {
-                        spawn_window(&loc_to_payload(&self.tabs[i].loc));
+                        spawn_window(&tab_payload(&self.tabs[i]));
                         self.remove_tab_by_id(self.tabs[i].id);
                     }
                 }
@@ -2156,7 +2374,7 @@ impl eframe::App for App {
         if let Some(o) = self.tabdrag.tick(&ctx, self.dnd.as_mut(), |id| {
             tabs.iter()
                 .find(|t| t.id.to_string() == id)
-                .map(|t| loc_to_payload(&t.loc))
+                .map(tab_payload)
         }) {
             self.tab_outcome(&ctx, o);
         }
@@ -2954,7 +3172,18 @@ impl App {
             if self.busy > 0 {
                 w11ui::tokens::vsep(ui);
                 ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_SM));
-                ui.label(tr!("status.working"));
+                if fsutil::stop_requested() {
+                    ui.label(tr!("dialog.busy_stopping"));
+                } else {
+                    ui.label(tr!("status.working"));
+                    if self.changing()
+                        && ui
+                            .add(w11ui::button::standard(tr!("status.stop")).compact())
+                            .clicked()
+                    {
+                        fsutil::request_stop(true);
+                    }
+                }
             }
             if let Some((msg, at)) = &self.status {
                 if now - at < 5.0 {
@@ -4385,6 +4614,7 @@ impl App {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        self.close_blocked_dialog(ctx);
         // Xác nhận xoá vĩnh viễn
         if let Some(paths) = self.confirm_delete.clone() {
             let mut close = false;
@@ -4436,6 +4666,9 @@ impl App {
                     let mut errors = vec![];
                     let mut n = 0;
                     for p in &paths {
+                        if fsutil::stop_requested() {
+                            break;
+                        }
                         match fsutil::remove_permanently(p) {
                             Ok(()) => n += 1,
                             Err(e) => errors.push(format!("{}: {e}", p.display())),
@@ -5445,5 +5678,40 @@ fn breadcrumbs(loc: &Loc) -> Vec<(String, Loc)> {
             }
             out
         }
+    }
+}
+
+#[cfg(test)]
+mod tab_payload_tests {
+    use super::*;
+
+    #[test]
+    fn a_moved_tab_keeps_its_history_selection_and_view() {
+        let mut t = Tab::new(Loc::Dir(PathBuf::from("/tmp/a b")));
+        t.back = vec![Loc::ThisPc, Loc::Dir(PathBuf::from("/x/100%\nodd"))];
+        t.fwd = vec![Loc::Network];
+        t.selected = [PathBuf::from("/tmp/a b/one"), PathBuf::from("/tmp/a b/t%wo")].into();
+        t.expanded = [PathBuf::from("/tmp/a b/dir")].into();
+        t.view = ViewMode::Icons;
+        t.sort = SortKey::Size;
+        t.desc = true;
+        t.hidden = true;
+        t.show_preview = true;
+        t.search = "50%".into();
+        let p = tab_payload(&t);
+        let (loc, st) = split_tab_payload(&p);
+        assert_eq!(loc, "/tmp/a b");
+        let st = st.unwrap();
+        let mut u = Tab::new(loc_from_payload(loc));
+        u.restore(&st);
+        assert_eq!(u.loc, t.loc);
+        assert_eq!(u.back, t.back);
+        assert_eq!(u.fwd, t.fwd);
+        assert_eq!(st.selected.iter().cloned().collect::<HashSet<_>>(), t.selected);
+        assert_eq!(u.expanded, t.expanded);
+        assert_eq!((u.view, u.sort, u.desc, u.hidden, u.show_preview), (t.view, t.sort, true, true, true));
+        assert_eq!(u.search, "50%");
+        // an older fexplorer's payload: only the location
+        assert_eq!(split_tab_payload("/tmp/a b"), ("/tmp/a b", None));
     }
 }
