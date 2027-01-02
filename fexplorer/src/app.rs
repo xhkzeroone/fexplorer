@@ -1034,11 +1034,25 @@ impl App {
         }
         let (mut keep, mut stop) = (false, false);
         let stopping = self.close_after_jobs;
+        // what runs, one line each: "Copying 3 items (photos → backup) 41%"
+        let lines: Vec<String> = self
+            .jobs
+            .iter()
+            .filter(|j| !j.p.finished.load(Relaxed))
+            .map(|j| {
+                let pct = j.fraction().map(|f| format!(" {}%", (f * 100.0).floor() as u32)).unwrap_or_default();
+                match &j.from_to {
+                    Some((a, b)) => format!("{} ({a} → {b}){pct}", j.title),
+                    None => format!("{}{pct}", j.title),
+                }
+            })
+            .collect();
+        let h = 150.0 + 24.0 * lines.len().min(6) as f32;
         let open = w11ui::chrome::dialog_window(
             ctx,
             "close_blocked",
             &tr!("dialog.busy_title"),
-            [w11ui::tokens::DIALOG_W, 150.0],
+            [w11ui::tokens::DIALOG_W + 40.0, h],
             |ui| {
                 w11ui::chrome::dialog_body(
                     ui,
@@ -1050,6 +1064,13 @@ impl App {
                             });
                         } else {
                             ui.add(egui::Label::new(tr!("dialog.busy_text")).wrap());
+                        }
+                        ui.add_space(4.0);
+                        for l in lines.iter().take(6) {
+                            ui.horizontal(|ui| {
+                                ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_SM));
+                                ui.add(egui::Label::new(l).truncate());
+                            });
                         }
                     },
                     |ui| {
