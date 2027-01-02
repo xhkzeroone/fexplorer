@@ -3986,39 +3986,41 @@ impl App {
             table = table.scroll_to_row(r, None);
         }
         table
-            // Table: header 22, small 12 text_secondary; the sorted column has a chevron 10
-            .header(22.0, |mut h| {
+            // Table: header 28 (as high as a row), small 12 text_secondary; the whole cell sorts
+            // (only the text was too small to hit); the sorted column has a chevron 10
+            .header(28.0, |mut h| {
                 for &k in &keys {
                     h.col(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        if k == SortKey::Name {
-                            // chữ "Tên" thẳng hàng với icon của các hàng
-                            ui.add_space(w11ui::tokens::SPACE_8);
-                        }
+                        // chữ "Tên" thẳng hàng với icon của các hàng
+                        let pad = if k == SortKey::Name {
+                            w11ui::tokens::SPACE_8 + 4.0
+                        } else {
+                            4.0
+                        };
                         let c = w11ui::tokens::colors(ui.visuals());
                         let font = FontId::proportional(w11ui::tokens::TEXT_SMALL);
                         let g = ui
                             .painter()
                             .layout_no_wrap(k.label(), font, c.text_secondary);
-                        let chev = if sort == k {
-                            6.0 + w11ui::tokens::ICON_XS
-                        } else {
-                            0.0
-                        };
                         let (r, resp) = ui.allocate_exact_size(
-                            vec2(g.size().x + chev + 8.0, 22.0),
+                            vec2(ui.available_width(), 28.0),
                             Sense::click(),
                         );
                         if let Some(f) = icons::subtle_fill(ui, &resp, false) {
-                            ui.painter().rect_filled(r, w11ui::tokens::RADIUS_SM, f);
+                            ui.painter().rect_filled(
+                                r.shrink2(vec2(1.0, 2.0)),
+                                w11ui::tokens::RADIUS_SM,
+                                f,
+                            );
                         }
                         let ty = r.center().y - g.size().y / 2.0;
                         let gw = g.size().x;
                         ui.painter()
-                            .galley(pos2(r.min.x + 4.0, ty), g, c.text_secondary);
+                            .galley(pos2(r.min.x + pad, ty), g, c.text_secondary);
                         if sort == k {
                             let cr = Rect::from_center_size(
-                                pos2(r.min.x + 4.0 + gw + 6.0 + 5.0, r.center().y),
+                                pos2(r.min.x + pad + gw + 6.0 + 5.0, r.center().y),
                                 vec2(w11ui::tokens::ICON_XS, w11ui::tokens::ICON_XS),
                             );
                             let icon = if desc {
