@@ -11,6 +11,8 @@ use egui::{
 use egui_extras::{Column, TableBuilder};
 
 use crate::actions::{Action, MenuState, SortKey, ViewMode};
+use crate::fsutil::Progress;
+use std::sync::atomic::Ordering::Relaxed;
 use crate::fsutil::{self, Drive, Entry, Kind};
 use crate::preview;
 use crate::servicemenu::{ServiceAction, ServiceMenus};
@@ -396,6 +398,8 @@ enum JobMsg {
         msg: String,
         errors: Vec<String>,
         select: Vec<PathBuf>,
+        /// The folder the result is in: the notification offers to open it.
+        open: Option<PathBuf>,
     },
     /// Mount xong (udisks): mở điểm mount
     Mounted {
@@ -414,6 +418,80 @@ enum JobMsg {
         path: PathBuf,
         stats: (u64, u64, u64),
     },
+}
+
+/// A job that changes files, as its progress window shows it.
+struct JobView {
+    id: u64,
+    title: String,
+    /// From where to where (names of the folders), if it goes somewhere.
+    from_to: Option<(String, String)>,
+    p: std::sync::Arc<Progress>,
+    started: std::time::Instant,
+    /// Its window was closed: the status bar still shows it (a click opens it again).
+    hidden: bool,
+    /// Bytes per second, smoothed, and when it was last measured (with the bytes then).
+    rate: Option<(f64, std::time::Instant, u64)>,
+}
+
+impl JobView {
+    /// 0‥1, by bytes when there are any, else by items; `None` while counting.
+    fn fraction(&self) -> Option<f32> {
+        if self.p.counting.load(Relaxed) {
+            return None;
+        }
+        let (tb, db) = (self.p.total_bytes.load(Relaxed), self.p.done_bytes.load(Relaxed));
+        let (ti, di) = (self.p.total_items.load(Relaxed), self.p.done_items.load(Relaxed));
+        if tb > 0 {
+            Some((db as f64 / tb as f64).min(1.0) as f32)
+        } else if ti > 0 {
+            Some((di as f64 / ti as f64).min(1.0) as f32)
+        } else {
+            None
+        }
+    }
+
+    /// Measure the speed again (at most every half second).
+    fn measure(&mut self) {
+        let now = std::time::Instant::now();
+        let done = self.p.done_bytes.load(Relaxed);
+        match self.rate {
+            None => self.rate = Some((0.0, now, done)),
+            Some((r, at, was)) => {
+                let dt = now.duration_since(at).as_secs_f64();
+                if dt >= 0.5 {
+                    let cur = done.saturating_sub(was) as f64 / dt;
+                    let r = if r == 0.0 { cur } else { r * 0.7 + cur * 0.3 };
+                    self.rate = Some((r, now, done));
+                }
+            }
+        }
+    }
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+/// The name of a folder as a progress window says it (its last part, or / for the root).
+fn place_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+/// "about 10 seconds", "about 3 minutes"…
+fn time_left(secs: f64) -> String {
+    let s = secs.max(1.0).round() as u64;
+    if s < 60 {
+        tr!("job.secs", n = s)
+    } else if s < 3600 {
+        tr!("job.mins", n = s.div_ceil(60))
+    } else {
+        tr!("job.hours", n = s / 3600, m = (s % 3600) / 60)
+    }
 }
 
 struct Rename {
@@ -457,6 +535,9 @@ pub struct App {
     focus_search: bool,
     icon_cols: usize,
     busy: usize,
+    /// Copies, moves, extractions, deletes running: their progress windows.
+    jobs: Vec<JobView>,
+    next_job: u64,
     /// Of `busy`, the jobs that only read (folder sizes): closing need not wait for them.
     sizing: usize,
     /// Closed while files were being copied, moved, deleted or a drive (un)mounted: the window
@@ -721,6 +802,8 @@ impl App {
             focus_search: false,
             icon_cols: 1,
             busy: 0,
+            jobs: vec![],
+            next_job: 0,
             sizing: 0,
             close_after_jobs: false,
             close_blocked: false,
@@ -849,6 +932,101 @@ impl App {
         }
     }
 
+    /// A progress window for each copy, move, extraction or delete that runs longer than half
+    /// a second (as Windows does): how far, what file, how fast, how long still, and Stop.
+    fn job_windows(&mut self, ctx: &egui::Context) {
+        self.jobs.retain(|j| !j.p.finished.load(Relaxed));
+        if self.jobs.is_empty() {
+            return;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        for j in &mut self.jobs {
+            j.measure();
+            if j.hidden || j.started.elapsed() < std::time::Duration::from_millis(500) {
+                continue;
+            }
+            let frac = j.fraction();
+            let p = &j.p;
+            let (tb, db) = (p.total_bytes.load(Relaxed), p.done_bytes.load(Relaxed));
+            let (ti, di) = (p.total_items.load(Relaxed), p.done_items.load(Relaxed));
+            let stopping = p.stop.load(Relaxed) || fsutil::stop_requested_all();
+            let current = p.current.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let rate = j.rate.map_or(0.0, |r| r.0);
+            let mut stop = false;
+            let open = w11ui::chrome::dialog_window(
+                ctx,
+                &format!("job{}", j.id),
+                &j.title,
+                [440.0, 270.0],
+                |ui| {
+                    w11ui::chrome::dialog_body(
+                        ui,
+                        |ui| {
+                            ui.label(RichText::new(&j.title).strong());
+                            if let Some((from, to)) = &j.from_to {
+                                ui.label(tr!("job.from_to", from = from, to = to));
+                            }
+                            ui.add_space(6.0);
+                            let text = match frac {
+                                None => tr!("job.counting"),
+                                Some(f) => tr!("job.percent", n = (f * 100.0).floor() as u32),
+                            };
+                            ui.label(RichText::new(text).size(w11ui::tokens::TEXT_SUBTITLE));
+                            let bar = egui::ProgressBar::new(frac.unwrap_or(0.0))
+                                .desired_height(6.0)
+                                .corner_radius(3.0);
+                            ui.add(if frac.is_none() { bar.animate(true) } else { bar });
+                            ui.add_space(6.0);
+                            let muted = w11ui::tokens::colors(ui.visuals()).text_secondary;
+                            let row = |ui: &mut Ui, k: String, v: String| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(k).color(muted));
+                                    ui.add(egui::Label::new(v).truncate());
+                                });
+                            };
+                            if stopping {
+                                row(ui, String::new(), tr!("dialog.busy_stopping"));
+                                return;
+                            }
+                            if !current.is_empty() {
+                                row(ui, tr!("job.name"), current.clone());
+                            }
+                            if tb > 0 && rate > 1.0 {
+                                row(ui, tr!("job.left"), time_left(tb.saturating_sub(db) as f64 / rate));
+                            }
+                            if ti > 0 {
+                                let mut v = tr!("job.items_n", n = ti.saturating_sub(di));
+                                if tb > 0 {
+                                    v += &format!(" ({})", fsutil::human_size(tb.saturating_sub(db)));
+                                }
+                                row(ui, tr!("job.items_left"), v);
+                            }
+                            if rate > 1.0 {
+                                row(ui, tr!("job.speed"), format!("{}/s", fsutil::human_size(rate as u64)));
+                            }
+                        },
+                        |ui| {
+                            if !stopping
+                                && ui
+                                    .add(w11ui::button::standard(tr!("status.stop")).dialog())
+                                    .clicked()
+                            {
+                                stop = true;
+                            }
+                        },
+                    );
+                },
+            );
+            if stop {
+                j.p.stop.store(true, Relaxed);
+            }
+            // closing the window only hides it: the work goes on (the status bar shows it)
+            if !open {
+                j.hidden = true;
+            }
+        }
+    }
+
     /// The dialog of a close while files are being changed.
     fn close_blocked_dialog(&mut self, ctx: &egui::Context) {
         if !self.close_blocked {
@@ -904,6 +1082,35 @@ impl App {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
+    /// A job that changes files, with a progress window (after half a second) and a part in
+    /// the status bar. `f` counts what there is to do into the progress, then does it.
+    fn spawn_tracked(
+        &mut self,
+        ctx: &egui::Context,
+        title: String,
+        from_to: Option<(String, String)>,
+        f: impl FnOnce(&Progress) -> JobMsg + Send + 'static,
+    ) {
+        let p = std::sync::Arc::new(Progress::default());
+        self.next_job += 1;
+        self.jobs.push(JobView {
+            id: self.next_job,
+            title,
+            from_to,
+            p: p.clone(),
+            started: std::time::Instant::now(),
+            hidden: false,
+            rate: None,
+        });
+        self.spawn_job(ctx, move || {
+            fsutil::report_to(Some(p.clone()));
+            let m = f(&p);
+            fsutil::report_to(None);
+            p.finished.store(true, Relaxed);
+            m
+        });
+    }
+
     fn spawn_job(&mut self, ctx: &egui::Context, f: impl FnOnce() -> JobMsg + Send + 'static) {
         self.busy += 1;
         let tx = self.job_tx.clone();
@@ -915,7 +1122,19 @@ impl App {
     }
 
     fn paste_into(&mut self, ctx: &egui::Context, srcs: Vec<PathBuf>, cut: bool, dest: PathBuf) {
-        self.spawn_job(ctx, move || {
+        let title = if cut {
+            crate::tr_n("job.moving", srcs.len() as u64)
+        } else {
+            crate::tr_n("job.copying", srcs.len() as u64)
+        };
+        let from = srcs
+            .first()
+            .and_then(|s| s.parent())
+            .map(place_name)
+            .unwrap_or_default();
+        let from_to = Some((from, place_name(&dest)));
+        self.spawn_tracked(ctx, title, from_to, move |prog| {
+            prog.count(&srcs);
             let (mut errors, mut created) = (vec![], vec![]);
             let mut stopped = false;
             for s in srcs {
@@ -948,16 +1167,17 @@ impl App {
                 }
             }
             let msg = if stopped {
-                tr!("status.stopped", n = created.len())
+                crate::tr_n("status.stopped", created.len() as u64)
             } else if cut {
-                tr!("status.moved", n = created.len())
+                crate::tr_n("status.moved", created.len() as u64)
             } else {
-                tr!("status.copied", n = created.len())
+                crate::tr_n("status.copied", created.len() as u64)
             };
             JobMsg::Done {
                 msg,
                 errors,
                 select: created,
+                open: Some(dest),
             }
         });
     }
@@ -965,8 +1185,14 @@ impl App {
     /// Giải nén các tệp zip ở luồng nền: `here` = vào thư mục chứa tệp, không thì vào thư mục
     /// mới cùng tên tệp (như "Giải nén tất cả" của Windows 11).
     fn extract(&mut self, ctx: &egui::Context, zips: Vec<PathBuf>, here: bool) {
-        self.spawn_job(ctx, move || {
+        let from_to = zips.first().map(|z| {
+            let name = z.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            (name, z.parent().map(place_name).unwrap_or_default())
+        });
+        self.spawn_tracked(ctx, crate::tr_n("job.extracting", zips.len() as u64), from_to, move |_| {
             let (mut errors, mut select) = (vec![], vec![]);
+            let (mut done, mut stopped) = (0, false);
+            let mut open = None;
             for z in &zips {
                 let name = z
                     .file_name()
@@ -987,8 +1213,18 @@ impl App {
                     }
                     d
                 };
+                open.get_or_insert_with(|| parent.to_path_buf());
                 match fsutil::extract_zip(z, &dest) {
+                    Err(e) if fsutil::is_stopped(&e) => {
+                        // what was taken out stays (whole files only); an empty folder goes
+                        if !here {
+                            let _ = fs::remove_dir(&dest);
+                        }
+                        stopped = true;
+                        break;
+                    }
                     Ok((created, errs)) => {
+                        done += 1;
                         errors.extend(errs.into_iter().map(|e| format!("{name}: {e}")));
                         if here {
                             select.extend(created);
@@ -1005,9 +1241,14 @@ impl App {
                 }
             }
             JobMsg::Done {
-                msg: tr!("status.extracted", n = zips.len()),
+                msg: if stopped {
+                    crate::tr_n("status.stopped", done as u64)
+                } else {
+                    crate::tr_n("status.extracted", done as u64)
+                },
                 errors,
                 select,
+                open,
             }
         });
     }
@@ -1142,22 +1383,27 @@ impl App {
                 if items.is_empty() {
                     return;
                 }
-                self.spawn_job(ctx, move || {
+                let title = crate::tr_n("job.restoring", items.len() as u64);
+                self.spawn_tracked(ctx, title, None, move |prog| {
+                    prog.total_items.store(items.len() as u64, Relaxed);
                     let mut errors = vec![];
                     let mut n = 0;
                     for p in &items {
                         if fsutil::stop_requested() {
                             break;
                         }
+                        *prog.current.lock().unwrap_or_else(|e| e.into_inner()) = file_name(p);
                         match fsutil::restore_from_trash(p) {
                             Ok(_) => n += 1,
                             Err(e) => errors.push(format!("{}: {e}", p.display())),
                         }
+                        fsutil::item_done();
                     }
                     JobMsg::Done {
-                        msg: tr!("status.restored", n = n),
+                        msg: crate::tr_n("status.restored", n as u64),
                         errors,
                         select: vec![],
+                        open: None,
                     }
                 });
             }
@@ -1171,18 +1417,22 @@ impl App {
                 if sel.is_empty() {
                     return;
                 }
-                self.spawn_job(ctx, move || {
+                let title = crate::tr_n("job.trashing", sel.len() as u64);
+                self.spawn_tracked(ctx, title, None, move |prog| {
                     let n = sel.len();
+                    prog.total_items.store(n as u64, Relaxed);
                     match trash::delete_all(&sel) {
                         Ok(()) => JobMsg::Done {
-                            msg: tr!("status.trashed", n = n),
+                            msg: crate::tr_n("status.trashed", n as u64),
                             errors: vec![],
                             select: vec![],
+                            open: None,
                         },
                         Err(e) => JobMsg::Done {
                             msg: String::new(),
                             errors: vec![tr!("err.trash", e = e)],
                             select: vec![],
+                            open: None,
                         },
                     }
                 });
@@ -2385,8 +2635,24 @@ impl eframe::App for App {
                     msg,
                     errors,
                     select,
+                    open,
                 } => {
                     self.busy = self.busy.saturating_sub(1);
+                    // the system's notification too (seen when the window is not in front)
+                    if !msg.is_empty() || !errors.is_empty() {
+                        let summary = if msg.is_empty() { tr!("note.failed") } else { msg.clone() };
+                        let mut body = open
+                            .as_ref()
+                            .map(|d| tr!("note.in", dir = d.display()))
+                            .unwrap_or_default();
+                        if !errors.is_empty() {
+                            if !body.is_empty() {
+                                body.push('\n');
+                            }
+                            body += &crate::tr_n("note.errors", errors.len() as u64);
+                        }
+                        crate::notify::send(summary, body, open);
+                    }
                     self.reload_all();
                     if !select.is_empty() {
                         let t = self.tab_mut();
@@ -3172,10 +3438,34 @@ impl App {
             if self.busy > 0 {
                 w11ui::tokens::vsep(ui);
                 ui.add(egui::Spinner::new().size(w11ui::tokens::ICON_SM));
-                if fsutil::stop_requested() {
+                // the jobs that change files: title and how far (a click shows its window)
+                let mut show = None;
+                for j in &self.jobs {
+                    let pct = j
+                        .fraction()
+                        .map(|f| format!(" {}%", (f * 100.0).floor() as u32))
+                        .unwrap_or_default();
+                    let r = ui.add(
+                        egui::Label::new(format!("{}{pct}", j.title)).sense(egui::Sense::click()),
+                    );
+                    if let Some(f) = j.fraction() {
+                        ui.add(egui::ProgressBar::new(f).desired_width(90.0).desired_height(4.0));
+                    }
+                    if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        show = Some(j.id);
+                    }
+                }
+                if let Some(id) = show
+                    && let Some(j) = self.jobs.iter_mut().find(|j| j.id == id)
+                {
+                    j.hidden = false;
+                }
+                if fsutil::stop_requested_all() {
                     ui.label(tr!("dialog.busy_stopping"));
                 } else {
-                    ui.label(tr!("status.working"));
+                    if self.jobs.is_empty() {
+                        ui.label(tr!("status.working"));
+                    }
                     if self.changing()
                         && ui
                             .add(w11ui::button::standard(tr!("status.stop")).compact())
@@ -4614,6 +4904,7 @@ impl App {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        self.job_windows(ctx);
         self.close_blocked_dialog(ctx);
         // Xác nhận xoá vĩnh viễn
         if let Some(paths) = self.confirm_delete.clone() {
@@ -4662,22 +4953,27 @@ impl App {
             }
             if confirm {
                 self.confirm_delete = None;
-                self.spawn_job(ctx, move || {
+                let title = crate::tr_n("job.deleting", paths.len() as u64);
+                self.spawn_tracked(ctx, title, None, move |prog| {
+                    prog.total_items.store(paths.len() as u64, Relaxed);
                     let mut errors = vec![];
                     let mut n = 0;
                     for p in &paths {
                         if fsutil::stop_requested() {
                             break;
                         }
+                        *prog.current.lock().unwrap_or_else(|e| e.into_inner()) = file_name(p);
                         match fsutil::remove_permanently(p) {
                             Ok(()) => n += 1,
                             Err(e) => errors.push(format!("{}: {e}", p.display())),
                         }
+                        fsutil::item_done();
                     }
                     JobMsg::Done {
-                        msg: tr!("status.deleted", n = n),
+                        msg: crate::tr_n("status.deleted", n as u64),
                         errors,
                         select: vec![],
+                        open: None,
                     }
                 });
             } else if close {

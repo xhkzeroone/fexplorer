@@ -272,3 +272,26 @@ tile:
   of: "trên %{total}"
   recent: "Gần đây"
   pinned: "Đã ghim"
+note:
+  open_folder: Mở thư mục
+  "in": "Trong %{dir}"
+  errors: "%{n} mục bị lỗi, xem trong cửa sổ"
+  failed: Không làm được
+job:
+  copying: "Đang chép %{n} mục"
+  moving: "Đang di chuyển %{n} mục"
+  extracting: "Đang giải nén %{n} tệp"
+  restoring: "Đang khôi phục %{n} mục"
+  trashing: "Đang đưa %{n} mục vào thùng rác"
+  deleting: "Đang xoá vĩnh viễn %{n} mục"
+  from_to: "Từ %{from} đến %{to}"
+  counting: Đang tính…
+  percent: "Hoàn tất %{n}%"
+  name: "Tên:"
+  left: "Còn lại:"
+  items_left: "Mục còn lại:"
+  items_n: "%{n}"
+  speed: "Tốc độ:"
+  secs: "khoảng %{n} giây"
+  mins: "khoảng %{n} phút"
+  hours: "khoảng %{n} giờ %{m} phút"

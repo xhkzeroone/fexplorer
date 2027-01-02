@@ -5,6 +5,18 @@ macro_rules! tr {
     ($($t:tt)*) => { rust_i18n::t!($($t)*).into_owned() };
 }
 
+/// `key` with `n`: its singular `key_one` when `n` is 1 and the language has one.
+pub fn tr_n(key: &str, n: u64) -> String {
+    if n == 1 {
+        let one = format!("{key}_one");
+        let s = rust_i18n::t!(&one, n = n).into_owned();
+        if s != one && !s.ends_with(&one) {
+            return s;
+        }
+    }
+    rust_i18n::t!(key, n = n).into_owned()
+}
+
 mod actions;
 mod app;
 mod desktopmenu;
@@ -13,6 +25,7 @@ mod fm1;
 mod fsutil;
 mod menu;
 mod net;
+mod notify;
 mod office;
 mod pins;
 mod preview;

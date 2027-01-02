@@ -291,8 +291,99 @@ pub fn request_stop(on: bool) {
     STOP.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Stop asked for all of them (not only for one job).
+pub fn stop_requested_all() -> bool {
+    STOP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn stop_requested() -> bool {
     STOP.load(std::sync::atomic::Ordering::Relaxed)
+        || PROGRESS.with(|p| p.borrow().as_ref().is_some_and(|p| p.stop.load(Relaxed)))
+}
+
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering::Relaxed;
+
+/// How far a copy, move, extraction or delete is (shown in its progress window and the status
+/// bar). Made by the window, filled in by the job's thread.
+#[derive(Default)]
+pub struct Progress {
+    /// Bytes and items in all (0 while still counting).
+    pub total_bytes: AtomicU64,
+    pub total_items: AtomicU64,
+    pub done_bytes: AtomicU64,
+    pub done_items: AtomicU64,
+    /// Still counting what there is to do.
+    pub counting: std::sync::atomic::AtomicBool,
+    /// The file being worked on.
+    pub current: std::sync::Mutex<String>,
+    /// Stop this job (its Stop button).
+    pub stop: std::sync::atomic::AtomicBool,
+    /// The job is over (done, stopped or failed).
+    pub finished: std::sync::atomic::AtomicBool,
+}
+
+impl Progress {
+    fn file(&self, p: &Path) {
+        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+    }
+
+    /// Count what `paths` hold (bytes of files, and files) before the work starts.
+    pub fn count(&self, paths: &[PathBuf]) {
+        self.counting.store(true, Relaxed);
+        let (mut bytes, mut items) = (0, 0);
+        for p in paths {
+            match fs::symlink_metadata(p) {
+                Ok(m) if m.is_dir() => {
+                    let (b, f, d) = dir_stats(p);
+                    bytes += b;
+                    items += f + d + 1;
+                }
+                Ok(m) => {
+                    bytes += m.len();
+                    items += 1;
+                }
+                Err(_) => {}
+            }
+        }
+        self.total_bytes.store(bytes, Relaxed);
+        self.total_items.store(items, Relaxed);
+        self.counting.store(false, Relaxed);
+    }
+}
+
+thread_local! {
+    /// The progress of the job running on this thread, if any.
+    static PROGRESS: std::cell::RefCell<Option<std::sync::Arc<Progress>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The job on this thread reports to `p` from now on.
+pub fn report_to(p: Option<std::sync::Arc<Progress>>) {
+    PROGRESS.with(|c| *c.borrow_mut() = p);
+}
+
+fn progress(f: impl FnOnce(&Progress)) {
+    PROGRESS.with(|c| {
+        if let Some(p) = c.borrow().as_ref() {
+            f(p)
+        }
+    });
+}
+
+/// One item (file, folder, link) done.
+pub fn item_done() {
+    progress(|p| {
+        p.done_items.fetch_add(1, Relaxed);
+    });
+}
+
+fn bytes_done(n: u64) {
+    progress(|p| {
+        p.done_bytes.fetch_add(n, Relaxed);
+    });
 }
 
 /// The error of a copy or move that was stopped (not shown as a failure).
@@ -306,8 +397,25 @@ fn stopped() -> io::Error {
 
 /// Copy one file in pieces, so it can stop in the middle. The destination must not exist (it
 /// is never overwritten); if the copy stops or fails, the part written is removed again.
+/// Read to the end in pieces of 1 MB, stopping when asked to ([`request_stop`]).
+fn copy_stoppable(from: &mut impl io::Read, to: &mut impl io::Write) -> io::Result<()> {
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        if stop_requested() {
+            return Err(stopped());
+        }
+        let n = match from.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted && !stop_requested() => continue,
+            Err(e) => return Err(e),
+        };
+        to.write_all(&buf[..n])?;
+        bytes_done(n as u64);
+    }
+}
+
 fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
-    use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
     let mut from = fs::File::open(src)?;
     let perm = from.metadata()?.permissions();
@@ -336,6 +444,7 @@ fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
                     return Ok(());
                 }
                 if n > 0 {
+                    bytes_done(n as u64);
                     continue;
                 }
                 let e = io::Error::last_os_error();
@@ -347,19 +456,7 @@ fn copy_file(src: &Path, dst: &Path) -> io::Result<()> {
                     _ => return Err(e),
                 }
             } else {
-                let mut buf = vec![0u8; 1 << 20];
-                loop {
-                    if stop_requested() {
-                        return Err(stopped());
-                    }
-                    let n = match from.read(&mut buf) {
-                        Ok(0) => return Ok(()),
-                        Ok(n) => n,
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(e) => return Err(e),
-                    };
-                    to.write_all(&buf[..n])?;
-                }
+                return copy_stoppable(&mut from, &mut to);
             }
         }
     })();
@@ -382,6 +479,7 @@ pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
         return Err(stopped());
     }
     let meta = fs::symlink_metadata(src)?;
+    progress(|p| p.file(src));
     if meta.file_type().is_symlink() {
         let target = fs::read_link(src)?;
         std::os::unix::fs::symlink(target, dst)?;
@@ -395,11 +493,14 @@ pub fn copy_recursive(src: &Path, dst: &Path) -> io::Result<()> {
     } else {
         copy_file(src, dst)?;
     }
+    item_done();
     Ok(())
 }
 
 pub fn move_path(src: &Path, dst: &Path) -> io::Result<()> {
+    progress(|p| p.file(src));
     match fs::rename(src, dst) {
+        // the same drive: moved at once (the job counts it done when it ends)
         Ok(()) => Ok(()),
         // Khác phân vùng (EXDEV) -> sao chép rồi xoá; nguồn chỉ bị xoá khi đã chép xong hết
         // (dừng hay lỗi giữa chừng: nguồn còn nguyên)
@@ -1278,9 +1379,19 @@ pub fn extract_zip(zip: &Path, dest: &Path) -> io::Result<(Vec<PathBuf>, Vec<Str
     use std::os::unix::fs::symlink;
     let to_io = |e: zip::result::ZipError| io::Error::other(e.to_string());
     let mut ar = zip::ZipArchive::new(fs::File::open(zip)?).map_err(to_io)?;
+    progress(|p| {
+        let bytes: u64 = (0..ar.len())
+            .filter_map(|i| ar.by_index_raw(i).ok().map(|f| f.size()))
+            .sum();
+        p.total_bytes.fetch_add(bytes, Relaxed);
+        p.total_items.fetch_add(ar.len() as u64, Relaxed);
+    });
     let mut top: HashMap<std::ffi::OsString, PathBuf> = HashMap::new();
     let (mut created, mut errors) = (vec![], vec![]);
     for i in 0..ar.len() {
+        if stop_requested() {
+            return Err(stopped());
+        }
         let mut f = match ar.by_index(i) {
             Ok(f) => f,
             Err(e) => {
@@ -1305,6 +1416,7 @@ pub fn extract_zip(zip: &Path, dest: &Path) -> io::Result<(Vec<PathBuf>, Vec<Str
             })
             .clone();
         let rest = comps.as_path();
+        progress(|p| p.file(&rel));
         let out = if rest.as_os_str().is_empty() {
             base
         } else {
@@ -1323,15 +1435,23 @@ pub fn extract_zip(zip: &Path, dest: &Path) -> io::Result<(Vec<PathBuf>, Vec<Str
                 return symlink(target, &out);
             }
             let mut w = fs::File::create(&out)?;
-            io::copy(&mut f, &mut w)?;
+            if let Err(e) = copy_stoppable(&mut f, &mut w) {
+                // stopped or broken: no half file left behind
+                drop(w);
+                let _ = fs::remove_file(&out);
+                return Err(e);
+            }
             if let Some(m) = f.unix_mode() {
                 // chỉ giữ quyền rwx (không setuid/setgid)
                 fs::set_permissions(&out, fs::Permissions::from_mode(m & 0o777))?;
             }
             Ok(())
         })();
-        if let Err(e) = r {
-            errors.push(format!("{}: {e}", rel.display()));
+        item_done();
+        match r {
+            Err(e) if is_stopped(&e) => return Err(e),
+            Err(e) => errors.push(format!("{}: {e}", rel.display())),
+            Ok(()) => {}
         }
     }
     Ok((created, errors))

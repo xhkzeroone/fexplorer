@@ -98,6 +98,13 @@ place:
   drive_info: "%{free} free of %{total}"
   search_in: "Search %{name}"
 status:
+  copied_one: "Copied 1 item"
+  moved_one: "Moved 1 item"
+  deleted_one: "Permanently deleted 1 item"
+  trashed_one: "Moved 1 item to Trash"
+  restored_one: "Restored 1 item"
+  extracted_one: "Extracted 1 archive"
+  stopped_one: "Stopped: 1 item done, the rest is where it was"
   stop: Stop
   stopped: "Stopped: %{n} items done, the rest is where it was"
   extracted: "Extracted %{n} archives"
@@ -272,3 +279,33 @@ tile:
   of: "of %{total}"
   recent: "Recent"
   pinned: "Pinned"
+note:
+  errors_one: "1 item failed, see the window"
+  open_folder: Open folder
+  "in": "In %{dir}"
+  errors: "%{n} items failed, see the window"
+  failed: It did not work
+job:
+  copying_one: "Copying 1 item"
+  moving_one: "Moving 1 item"
+  extracting_one: "Extracting 1 archive"
+  restoring_one: "Restoring 1 item"
+  trashing_one: "Moving 1 item to the Trash"
+  deleting_one: "Deleting 1 item permanently"
+  copying: "Copying %{n} items"
+  moving: "Moving %{n} items"
+  extracting: "Extracting %{n} archives"
+  restoring: "Restoring %{n} items"
+  trashing: "Moving %{n} items to the Trash"
+  deleting: "Deleting %{n} items permanently"
+  from_to: "From %{from} to %{to}"
+  counting: Calculating…
+  percent: "%{n}% complete"
+  name: "Name:"
+  left: "Time remaining:"
+  items_left: "Items remaining:"
+  items_n: "%{n}"
+  speed: "Speed:"
+  secs: "about %{n} seconds"
+  mins: "about %{n} minutes"
+  hours: "about %{n} h %{m} min"
